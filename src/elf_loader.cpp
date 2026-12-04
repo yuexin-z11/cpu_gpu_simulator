@@ -41,11 +41,11 @@ struct Elf32ProgramHeader {
 static_assert(sizeof(Elf32ProgramHeader) == 32, "ELF32 program header is 32 bytes");
 
 // values from the ELF standard
-constexpr std::uint8_t kElfClass32   = 1;
-constexpr std::uint8_t kElfLittle    = 1;
-constexpr std::uint16_t kTypeExec    = 2;
+constexpr std::uint8_t kElfClass32    = 1;
+constexpr std::uint8_t kElfLittle     = 1;
+constexpr std::uint16_t kTypeExec     = 2;
 constexpr std::uint16_t kMachineRiscv = 243;
-constexpr std::uint32_t kPtLoad      = 1;
+constexpr std::uint32_t kPtLoad       = 1;
 // matches __stack_top in programs/src/common/link.ld
 constexpr Addr kStackTop = 0x00F0'0000;
 }  // namespace
@@ -95,7 +95,8 @@ LoadedProgram load_elf(const std::string& path, FlatMemory& mem) {
         mem.write_block(ph.vaddr, bytes.data(), ph.filesz);
 
         // .bss: the rest of the segment, up to memsz, starts as zero
-        for (std::uint32_t b = ph.filesz; b < ph.memsz; ++b) mem.write8(ph.vaddr + b, 0);
+        for (std::uint32_t b = ph.filesz; b < ph.memsz; ++b)
+            mem.write8(ph.vaddr + b, 0);
     }
 
     // the CPU starts at the ELF entry point (_start)

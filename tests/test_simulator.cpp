@@ -8,6 +8,7 @@ using namespace socsim;
 
 // host program at 0x0: write the launch packet, ring the doorbell,
 // wait for the fence, then exit with a0 = out[7] - 7 (0 only if the GPU was right)
+// clang-format off
 static const std::vector<Word> kHost = {
     // lui t0, 0x10  (t0 = 0x10000, the launch packet)
     0x000102B7,
@@ -38,6 +39,7 @@ static const std::vector<Word> kKernel = {
     // ret
     0x00008067,
 };
+// clang-format on
 
 // the CPU launches a kernel, waits on the fence, and checks the result
 TEST(simulator_cpu_launches_gpu_kernel) {

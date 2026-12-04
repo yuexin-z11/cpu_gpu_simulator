@@ -1,5 +1,6 @@
-# Rebuilds programs/bin/*.elf. Needs a RISC-V GCC that targets rv32im,
-# e.g. riscv64-unknown-elf-gcc. Precompiled binaries are not yet available.
+# rebuilds programs/bin/*.elf; needs a RISC-V GCC that targets rv32im,
+# e.g. riscv64-unknown-elf-gcc (precompiled binaries are already in bin/)
+# rv32im_zicsr: GCC 12+ needs Zicsr for the csrr in socsim.h
 
 CROSS   ?= riscv64-unknown-elf-
 CC      := $(CROSS)gcc

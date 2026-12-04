@@ -32,11 +32,13 @@ static inline uint32_t takes_left(uint32_t i) {
 
 // left and right do different work of about the same length
 static inline uint32_t left(uint32_t x, uint32_t i) {
-    for (uint32_t r = 0; r < ROUNDS; ++r) x = x * 3 + i;
+    for (uint32_t r = 0; r < ROUNDS; ++r)
+        x = x * 3 + i;
     return x;
 }
 static inline uint32_t right(uint32_t x, uint32_t i) {
-    for (uint32_t r = 0; r < ROUNDS; ++r) x = (x ^ i) + 5;
+    for (uint32_t r = 0; r < ROUNDS; ++r)
+        x = (x ^ i) + 5;
     return x;
 }
 
@@ -61,7 +63,8 @@ void kernel(void* p) {
 int main(void) {
     static args_t args;
     // inputs
-    for (uint32_t i = 0; i < N; ++i) a[i] = i;
+    for (uint32_t i = 0; i < N; ++i)
+        a[i] = i;
     args.a     = a;
     args.c     = c;
     args.n     = N;

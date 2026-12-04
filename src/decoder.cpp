@@ -261,8 +261,64 @@ OpClass op_class(Op op) {
 }
 
 const char* op_name(Op op) {
-    // TODO: return the assembly mnemonic for debugging and the event log
-    (void)op;
+    // assembly mnemonic, for debugging and the event log
+    switch (op) {
+    case Op::invalid: return "invalid";
+    case Op::lui: return "lui";
+    case Op::auipc: return "auipc";
+    case Op::jal: return "jal";
+    case Op::jalr: return "jalr";
+    case Op::beq: return "beq";
+    case Op::bne: return "bne";
+    case Op::blt: return "blt";
+    case Op::bge: return "bge";
+    case Op::bltu: return "bltu";
+    case Op::bgeu: return "bgeu";
+    case Op::lb: return "lb";
+    case Op::lh: return "lh";
+    case Op::lw: return "lw";
+    case Op::lbu: return "lbu";
+    case Op::lhu: return "lhu";
+    case Op::sb: return "sb";
+    case Op::sh: return "sh";
+    case Op::sw: return "sw";
+    case Op::addi: return "addi";
+    case Op::slti: return "slti";
+    case Op::sltiu: return "sltiu";
+    case Op::xori: return "xori";
+    case Op::ori: return "ori";
+    case Op::andi: return "andi";
+    case Op::slli: return "slli";
+    case Op::srli: return "srli";
+    case Op::srai: return "srai";
+    case Op::add: return "add";
+    case Op::sub: return "sub";
+    case Op::sll: return "sll";
+    case Op::slt: return "slt";
+    case Op::sltu: return "sltu";
+    case Op::xor_: return "xor";
+    case Op::srl: return "srl";
+    case Op::sra: return "sra";
+    case Op::or_: return "or";
+    case Op::and_: return "and";
+    case Op::fence: return "fence";
+    case Op::ecall: return "ecall";
+    case Op::ebreak: return "ebreak";
+    case Op::csrrw: return "csrrw";
+    case Op::csrrs: return "csrrs";
+    case Op::csrrc: return "csrrc";
+    case Op::csrrwi: return "csrrwi";
+    case Op::csrrsi: return "csrrsi";
+    case Op::csrrci: return "csrrci";
+    case Op::mul: return "mul";
+    case Op::mulh: return "mulh";
+    case Op::mulhsu: return "mulhsu";
+    case Op::mulhu: return "mulhu";
+    case Op::div: return "div";
+    case Op::divu: return "divu";
+    case Op::rem: return "rem";
+    case Op::remu: return "remu";
+    }
     return "?";
 }
 

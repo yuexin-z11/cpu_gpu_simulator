@@ -20,7 +20,8 @@ TEST(gpu_runs_kernel_and_writes_fence) {
     const Word kernel[] = {0xCC0022F3, 0xCC102373, 0xCC2023F3, 0x02730333, 0x006282B3,
                            0x00229E13, 0x00AE0E33, 0x005E2023, 0x00008067};
     // write the kernel at 0x100
-    for (Addr i = 0; i < 9; ++i) mem.data().write32(0x100 + i * 4, kernel[i]);
+    for (Addr i = 0; i < 9; ++i)
+        mem.data().write32(0x100 + i * 4, kernel[i]);
 
     // launch packet: entry, args (the output array), number of warps
     mem.data().write32(mmio::kLaunchPacket + 0, 0x100);
@@ -29,7 +30,8 @@ TEST(gpu_runs_kernel_and_writes_fence) {
 
     // run until the kernel finishes (with a safety stop)
     gpu.launch(0);
-    for (Cycle now = 0; gpu.busy() && now < 10000; ++now) gpu.step(now);
+    for (Cycle now = 0; gpu.busy() && now < 10000; ++now)
+        gpu.step(now);
 
     // the kernel finished and told the CPU
     EXPECT_EQ(gpu.busy(), false);

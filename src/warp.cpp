@@ -16,7 +16,7 @@ void Warp::launch(Addr entry, Addr args_ptr, Addr stack_base, std::uint32_t stac
         // ra = sentinel, so `ret` from the kernel marks the lane finished
         r.x[1] = kExitSentinel;
         // sp = top of this lane's own stack (stacks grow down)
-        r.x[2] = stack_base + (i + 1) * stack_bytes;
+        r.x[2]       = stack_base + (i + 1) * stack_bytes;
         finished_[i] = false;
     }
     ready_at = 0;

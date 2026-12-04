@@ -6,7 +6,8 @@ using namespace socsim;
 // 16 gpu lanes reading addr = base + stride * lane
 static std::vector<MemRequest> lanes(Addr base, Addr stride) {
     std::vector<MemRequest> reqs;
-    for (Addr i = 0; i < 16; ++i) reqs.push_back({base + stride * i, 4, false, Requester::gpu});
+    for (Addr i = 0; i < 16; ++i)
+        reqs.push_back({base + stride * i, 4, false, Requester::gpu});
     return reqs;
 }
 
@@ -39,7 +40,7 @@ TEST(coalesce_duplicates_sorted) {
                                           {0x2000, 4, false, Requester::gpu},
                                           {0x2040, 4, false, Requester::gpu},
                                           {0x2000, 4, false, Requester::gpu}};
-    const std::vector<MemRequest> out = coalesce(reqs, 64);
+    const std::vector<MemRequest> out  = coalesce(reqs, 64);
     EXPECT_EQ(out.size(), 2u);
     EXPECT_EQ(out[0].addr, 0x2000u);
     EXPECT_EQ(out[1].addr, 0x2040u);
