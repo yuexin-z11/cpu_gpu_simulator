@@ -24,6 +24,10 @@ public:
     // line on a miss. returns true on a hit
     bool access(Addr addr, bool is_write);
 
+    // reserves the cache port for one line at or after `now` and returns when it starts;
+    // later requests queue behind it
+    Cycle reserve_port(Cycle now);
+
     Addr line_addr(Addr addr) const;
     const CacheConfig& config() const { return cfg_; }
     const CacheStats& stats() const { return stats_; }
@@ -43,6 +47,8 @@ private:
     // num_sets_ * cfg_.ways
     std::vector<Line> lines_;
     std::uint64_t use_counter_ = 0;
+    // first cycle the port is free
+    Cycle port_free_at_ = 0;
     CacheStats stats_;
 };
 

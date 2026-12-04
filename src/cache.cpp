@@ -1,5 +1,6 @@
 #include "socsim/cache.hpp"
 
+#include <algorithm>
 #include <utility>
 
 namespace socsim {
@@ -59,6 +60,15 @@ bool Cache::access(Addr addr, bool is_write) {
     ways[victim].tag      = tag;
     ways[victim].last_use = use_counter_;
     return false;
+}
+
+Cycle Cache::reserve_port(Cycle now) {
+    // wait for an earlier request still using the port
+    const Cycle start = std::max(now, port_free_at_);
+    // cycles to move one line, rounded up
+    const Cycle busy = (cfg_.line_bytes + cfg_.bytes_per_cycle - 1) / cfg_.bytes_per_cycle;
+    port_free_at_    = start + busy;
+    return start;
 }
 
 }  // namespace socsim
