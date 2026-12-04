@@ -78,6 +78,7 @@ if(SOCSIM_BUILD_TESTS)
     tests/test_main.cpp
     tests/test_decoder.cpp
     tests/test_flat_memory.cpp
+    tests/test_config.cpp
     tests/test_executor.cpp
     tests/test_cpu_core.cpp
     tests/test_elf_loader.cpp

@@ -1,24 +1,104 @@
 #include "socsim/config.hpp"
 
+#include <cstdint>
 #include <fstream>
 #include <stdexcept>
+#include <string>
 
 #include <nlohmann/json.hpp>
 
 namespace socsim {
 
+namespace {
+// copies j[key] into out when the key is present, so missing keys keep their defaults
+template <typename T>
+void read(const nlohmann::json& j, const char* key, T& out) {
+    if (j.contains(key)) out = j.at(key).get<T>();
+}
+
+// reads one cache section ("cpu_l1", "gpu_l1" or "l2") if it is present
+void read_cache(const nlohmann::json& j, const char* key, CacheConfig& out) {
+    if (!j.contains(key)) return;
+    const nlohmann::json& s = j.at(key);
+    read(s, "size_bytes", out.size_bytes);
+    read(s, "line_bytes", out.line_bytes);
+    read(s, "ways", out.ways);
+    read(s, "hit_latency", out.hit_latency);
+}
+
+// a cache section, the same layout read_cache expects
+nlohmann::json cache_to_json(const CacheConfig& c) {
+    return {{"size_bytes", c.size_bytes},
+            {"line_bytes", c.line_bytes},
+            {"ways", c.ways},
+            {"hit_latency", c.hit_latency}};
+}
+
+// true for 1, 2, 4, 8, ... (a power of two has exactly one bit set)
+bool is_pow2(std::uint32_t x) {
+    return x != 0 && (x & (x - 1)) == 0;
+}
+
+// throws if one cache's geometry cannot be built; `name` goes in the message
+void check_cache(const std::string& name, const CacheConfig& c) {
+    // line_addr clears offset bits, which only works for a power of two
+    if (!is_pow2(c.line_bytes)) {
+        throw std::invalid_argument(name + ": line_bytes must be a power of two");
+    }
+    if (c.ways == 0) throw std::invalid_argument(name + ": ways must be at least 1");
+    // the number of sets must be a whole number, at least 1
+    const std::uint32_t set_bytes = c.line_bytes * c.ways;
+    if (c.size_bytes == 0 || c.size_bytes % set_bytes != 0) {
+        throw std::invalid_argument(name + ": size_bytes must be a multiple of line_bytes * ways");
+    }
+}
+}  // namespace
+
 ChipConfig config_from_json(const nlohmann::json& j) {
     ChipConfig c;
-    // TODO: read each section ("cpu", "gpu", "cpu_l1", "gpu_l1", "l2",
-    // "dram", "max_cycles"), keeping the defaults for missing keys
-    (void)j;
+    // cpu instruction costs
+    if (j.contains("cpu")) {
+        const nlohmann::json& s = j.at("cpu");
+        read(s, "alu_cycles", c.cpu.alu_cycles);
+        read(s, "mul_cycles", c.cpu.mul_cycles);
+        read(s, "div_cycles", c.cpu.div_cycles);
+        read(s, "branch_cycles", c.cpu.branch_cycles);
+    }
+    // gpu shape
+    if (j.contains("gpu")) {
+        const nlohmann::json& s = j.at("gpu");
+        read(s, "num_warps", c.gpu.num_warps);
+        read(s, "warp_size", c.gpu.warp_size);
+    }
+    // the three caches share one reader
+    read_cache(j, "cpu_l1", c.cpu_l1);
+    read_cache(j, "gpu_l1", c.gpu_l1);
+    read_cache(j, "l2", c.l2);
+    // dram timing
+    if (j.contains("dram")) {
+        const nlohmann::json& s = j.at("dram");
+        read(s, "latency", c.dram.latency);
+        read(s, "bytes_per_cycle", c.dram.bytes_per_cycle);
+    }
+    // safety stop
+    read(j, "max_cycles", c.max_cycles);
     return c;
 }
 
 nlohmann::json config_to_json(const ChipConfig& c) {
-    // TODO: inverse of config_from_json
-    (void)c;
-    return nlohmann::json::object();
+    nlohmann::json j;
+    j["cpu"] = {{"alu_cycles", c.cpu.alu_cycles},
+                {"mul_cycles", c.cpu.mul_cycles},
+                {"div_cycles", c.cpu.div_cycles},
+                {"branch_cycles", c.cpu.branch_cycles}};
+    j["gpu"] = {{"num_warps", c.gpu.num_warps}, {"warp_size", c.gpu.warp_size}};
+    // the three caches share one writer
+    j["cpu_l1"] = cache_to_json(c.cpu_l1);
+    j["gpu_l1"] = cache_to_json(c.gpu_l1);
+    j["l2"]     = cache_to_json(c.l2);
+    j["dram"]   = {{"latency", c.dram.latency}, {"bytes_per_cycle", c.dram.bytes_per_cycle}};
+    j["max_cycles"] = c.max_cycles;
+    return j;
 }
 
 ChipConfig load_config(const std::string& path) {
@@ -30,9 +110,19 @@ ChipConfig load_config(const std::string& path) {
 }
 
 void validate(const ChipConfig& c) {
-    // TODO: check cache geometry (power-of-two lines, size divisible by
-    // line_bytes * ways), nonzero warp size <= 32, nonzero DRAM bandwidth
-    (void)c;
+    // the three caches share one check
+    check_cache("cpu_l1", c.cpu_l1);
+    check_cache("gpu_l1", c.gpu_l1);
+    check_cache("l2", c.l2);
+    // active_mask has one bit per lane, 32 bits
+    if (c.gpu.warp_size == 0 || c.gpu.warp_size > 32) {
+        throw std::invalid_argument("gpu: warp_size must be 1 to 32");
+    }
+    if (c.gpu.num_warps == 0) throw std::invalid_argument("gpu: num_warps must be at least 1");
+    // the transfer time divides by the bandwidth
+    if (c.dram.bytes_per_cycle == 0) {
+        throw std::invalid_argument("dram: bytes_per_cycle must be at least 1");
+    }
 }
 
 }  // namespace socsim
