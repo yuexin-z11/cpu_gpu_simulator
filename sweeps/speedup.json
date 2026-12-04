@@ -1,0 +1,9 @@
+{
+  "program": "programs/bin/matmul.elf",
+  "base": "configs/default.json",
+  "parameters": {
+    "l2.size_bytes":        [8192, 16384, 32768, 65536],
+    "dram.latency":         [50, 100, 150, 200],
+    "dram.bytes_per_cycle": [8, 16, 32, 64]
+  }
+}
