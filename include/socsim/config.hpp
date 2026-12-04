@@ -14,6 +14,8 @@ struct CacheConfig {
     std::uint32_t ways       = 4;
     // cycles
     std::uint32_t hit_latency = 1;
+    // port bandwidth; 64 = one 64 B line per cycle
+    std::uint32_t bytes_per_cycle = 64;
 };
 
 struct DramConfig {

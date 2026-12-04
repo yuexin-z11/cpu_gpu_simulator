@@ -24,6 +24,7 @@ void read_cache(const nlohmann::json& j, const char* key, CacheConfig& out) {
     read(s, "line_bytes", out.line_bytes);
     read(s, "ways", out.ways);
     read(s, "hit_latency", out.hit_latency);
+    read(s, "bytes_per_cycle", out.bytes_per_cycle);
 }
 
 // a cache section, the same layout read_cache expects
@@ -31,7 +32,8 @@ nlohmann::json cache_to_json(const CacheConfig& c) {
     return {{"size_bytes", c.size_bytes},
             {"line_bytes", c.line_bytes},
             {"ways", c.ways},
-            {"hit_latency", c.hit_latency}};
+            {"hit_latency", c.hit_latency},
+            {"bytes_per_cycle", c.bytes_per_cycle}};
 }
 
 // true for 1, 2, 4, 8, ... (a power of two has exactly one bit set)
@@ -50,6 +52,10 @@ void check_cache(const std::string& name, const CacheConfig& c) {
     const std::uint32_t set_bytes = c.line_bytes * c.ways;
     if (c.size_bytes == 0 || c.size_bytes % set_bytes != 0) {
         throw std::invalid_argument(name + ": size_bytes must be a multiple of line_bytes * ways");
+    }
+    // the port time divides by the bandwidth
+    if (c.bytes_per_cycle == 0) {
+        throw std::invalid_argument(name + ": bytes_per_cycle must be at least 1");
     }
 }
 }  // namespace

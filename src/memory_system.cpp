@@ -15,12 +15,14 @@ Cycle MemorySystem::access(Cycle now, const MemRequest& req) {
     // each side has its own L1
     Cache& l1 = (req.source == Requester::gpu) ? gpu_l1_ : cpu_l1_;
 
-    // L1
-    Cycle t = l1.config().hit_latency;
+    // L1: wait for its port (one line at a time), then look up the tag
+    const Cycle l1_start = l1.reserve_port(now);
+    Cycle t              = (l1_start - now) + l1.config().hit_latency;
     if (l1.access(req.addr, req.is_write)) return t;
 
-    // L1 miss -> shared L2
-    t += l2_.config().hit_latency;
+    // L1 miss -> shared L2; its port is free only after the L1 lookup is done
+    const Cycle l2_start = l2_.reserve_port(now + t);
+    t                    = (l2_start - now) + l2_.config().hit_latency;
     if (l2_.access(req.addr, req.is_write)) return t;
 
     // L2 miss -> DRAM fetches one full L2 line, starting after the L1 and L2 lookups
