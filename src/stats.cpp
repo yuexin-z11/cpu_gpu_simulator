@@ -1,8 +1,18 @@
 #include "socsim/stats.hpp"
 
+#include <iomanip>
 #include <sstream>
 
 namespace socsim {
+
+namespace {
+// fixed 4 decimals, so the same double always prints as the same text
+std::string fixed4(double v) {
+    std::ostringstream out;
+    out << std::fixed << std::setprecision(4) << v;
+    return out.str();
+}
+}  // namespace
 
 double GpuStats::divergence_efficiency(std::uint32_t warp_size) const {
     if (warp_instructions == 0 || warp_size == 0) return 0.0;
@@ -16,9 +26,10 @@ double GpuStats::lines_per_mem_instruction() const {
 }
 
 std::vector<std::string> csv_header() {
-    // TODO: extend with every column you want in the sweep CSV
+    // csv_row must return values in exactly this order
     return {"passed",
             "total_cycles",
+            "gpu_cycles",
             "cpu_instructions",
             "gpu_warp_instructions",
             "divergence_efficiency",
@@ -30,11 +41,18 @@ std::vector<std::string> csv_header() {
 }
 
 std::vector<std::string> csv_row(const RunResult& r, std::uint32_t warp_size) {
-    // TODO: keep the same order as csv_header(); use fixed precision so
-    // output is byte-identical across runs
-    (void)r;
-    (void)warp_size;
-    return {};
+    // same order as csv_header(); integers as-is, decimals through fixed4
+    return {r.passed ? "1" : "0",
+            std::to_string(r.total_cycles),
+            std::to_string(r.gpu.cycles),
+            std::to_string(r.cpu.instructions),
+            std::to_string(r.gpu.warp_instructions),
+            fixed4(r.gpu.divergence_efficiency(warp_size)),
+            fixed4(r.gpu.lines_per_mem_instruction()),
+            fixed4(r.cpu_l1.hit_rate()),
+            fixed4(r.gpu_l1.hit_rate()),
+            fixed4(r.l2.hit_rate()),
+            std::to_string(r.l2.misses)};
 }
 
 std::string format_summary(const RunResult& r, std::uint32_t warp_size) {
