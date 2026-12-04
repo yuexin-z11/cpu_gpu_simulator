@@ -1,6 +1,6 @@
-# socsim-gui: replay window. Same dependency approach as ECE 6122 Lab 3:
+# socsim-gui: replay window, with the same dependency approach as ECE 6122 Lab 3:
 # search the active conda environment, fetch what is missing, and load
-# OpenGL through GLFW instead of linking libGL on Linux.
+# OpenGL through GLFW instead of linking libGL on Linux
 
 include(FetchContent)
 
@@ -48,8 +48,8 @@ if(NOT SOCSIM_GLFW_TARGET)
 endif()
 
 # ------------------------------------------------------ Dear ImGui, ImPlot -
-# Neither ships a CMake build, so their sources are compiled here.
-# Release archives download much faster than a full git clone.
+# neither ships a CMake build, so their sources are compiled here
+# release archives download much faster than a full git clone
 FetchContent_Declare(imgui
   URL https://github.com/ocornut/imgui/archive/refs/tags/v1.91.9b.tar.gz)
 FetchContent_Declare(implot
@@ -70,7 +70,7 @@ target_include_directories(socsim_imgui PUBLIC
   ${imgui_SOURCE_DIR}/backends
   ${implot_SOURCE_DIR})
 # imgui_impl_opengl3 loads GL functions itself, so libGL is not linked on
-# Linux (avoids the conda/system libGL conflict on PACE-ICE).
+# Linux (avoids the conda/system libGL conflict on PACE-ICE)
 target_compile_definitions(socsim_imgui PUBLIC GLFW_INCLUDE_NONE)
 target_link_libraries(socsim_imgui PUBLIC ${SOCSIM_GLFW_TARGET})
 if(APPLE OR WIN32)
@@ -78,7 +78,7 @@ if(APPLE OR WIN32)
   target_link_libraries(socsim_imgui PUBLIC OpenGL::GL)
 endif()
 
-# ---------------------------------------------------------------- Target ---
+# ---------------------------------------------------------------- target ---
 add_executable(socsim-gui
   main.cpp
   replay.cpp

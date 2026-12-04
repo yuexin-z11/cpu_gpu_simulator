@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Plot one metric from a sweep CSV against one parameter.
 
-usage: plot_sweep.py results/matmul_l2.csv --x l2.size_bytes --y l2_misses --out results/matmul_l2.png
+usage: plot_sweep.py results/matmul_l2.csv --x l2.size_bytes --y l2_misses \
+           --out results/matmul_l2_misses.png
 
 If other parameters vary too, y is averaged over them for each x value.
 """

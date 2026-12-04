@@ -50,15 +50,15 @@ bool CpuCore::step(Cycle now) {
     const DecodedInst inst = decode(raw);
 
     // the CPU has no CSRs (lane id etc. are GPU-only)
-    auto no_csrs = [](std::uint16_t) -> std::optional<Word> { return std::nullopt; };
+    auto no_csrs       = [](std::uint16_t) -> std::optional<Word> { return std::nullopt; };
     const ExecResult r = execute(inst, regs_, mem_.data(), no_csrs);
 
     // time for this instruction: issue cost plus any memory latency
     Cycle t = cost(inst);
     if (r.mem) {
         // the executor does not know who issued the request
-        MemRequest req = *r.mem;
-        req.source     = Requester::cpu;
+        MemRequest req  = *r.mem;
+        req.source      = Requester::cpu;
         const Cycle lat = mem_.access(now, req);
         t += lat;
         stats_.mem_stall_cycles += lat;

@@ -1,7 +1,7 @@
 # SoCSim: A CPU–GPU System Simulator
 
 **Author:** Yuexin Zhang  
-**Status:** Proposal approved. The core library, CLI, and placeholder tests build. GUI and CUDA skeletons are present but have not been verified. Simulator components still contain `TODO` stubs.
+**Status:** Must-have tier implemented. The simulator, the five workloads, and the parallel sweep runner are complete, 55 checks pass, and all five measurable results are recorded below. The demo video, the replay window, and the CUDA trend check are still to do.
 
 SoCSim is a cycle-counting simulator for a small chip with an RV32IM CPU, a SIMT GPU, and shared memory. It is a deterministic C++17 library with a command-line program, a parallel sweep runner, and a desktop window that replays recorded runs. Its cycle counts are intended for comparing configurations, not predicting a commercial chip.
 
@@ -22,12 +22,12 @@ The CPU runs a host program that prepares data and launches one GPU kernel. The 
 The must-have model deliberately keeps these simplifications:
 
 - **CPU:** in-order, one instruction at a time, fixed cycle cost per instruction class plus memory latency. No pipeline or branch prediction.
-- **Caches model timing only.** All data lives in one flat functional memory, and the caches track tags to decide hit or miss latency. This removes the need for cache coherence between the CPU and GPU L1 caches.
+- **Caches model timing only.** All data lives in one flat functional memory, and the caches track tags to decide hit or miss latency. This removes the need for cache coherence between the CPU and GPU L1 caches. Each cache has one port that moves `bytes_per_cycle` bytes per cycle (64 by default, one line), so a warp access that touches 16 lines waits for 16 port slots.
 - **DRAM:** fixed latency plus a bandwidth limit in bytes per cycle. No banks or request scheduling.
 - **Launch:** a single launch packet at a fixed address, a memory-mapped doorbell, and a completion fence. No multi-entry queue.
-- **GPU:** one GPU core with a configurable number of warps and warp size, round-robin warp scheduling, one instruction per warp per issue.
+- **GPU:** one GPU core with a configurable warp size, round-robin warp scheduling, one instruction per warp per issue. The number of warps comes from the program's launch packet (each example program launches 4).
 
-If ELF loading or the RISC-V example programs run long, the GPU comparisons fall back to small hand-assembled kernels loaded directly from test code, so the coalescing and divergence results do not depend on the toolchain path.
+The example programs are C compiled with a RISC-V GCC. The test suite also loads small hand-assembled programs directly (`Simulator::load_words`), so the CPU-GPU launch path is checked without the toolchain.
 
 ### GPU instruction set
 
@@ -43,26 +43,41 @@ The CPU host code and the GPU kernel are compiled into one RV32IM ELF file. The 
 ### Inputs and outputs
 
 - **Chip configuration:** JSON describing cache geometry, GPU warp count and size, and DRAM latency and bandwidth.
-- **Program:** an RV32IM ELF binary. Example sources are present, but precompiled ELF files are not yet available. A RISC-V compiler will be needed to build them once the programs are implemented.
+- **Program:** an RV32IM ELF binary. Precompiled ELF files for all five workloads are in `programs/bin/`, so no RISC-V compiler is needed to run them.
 - **Sweep:** JSON describing a base configuration and parameter values to explore.
 - **Single-run output:** PASS/FAIL, total cycles, CPU and GPU statistics, cache hit rates, divergence efficiency, and cache lines per warp memory instruction.
 - **Sweep output:** one CSV row per configuration, and a benchmark CSV with elapsed time at each worker count.
 
 ```sh
 ./build/socsim run   --config configs/default.json --program programs/bin/vecadd.elf
-./build/socsim sweep --sweep sweeps/vecadd.json --threads 8 --out results/vecadd.csv
-./build/socsim bench --sweep sweeps/vecadd.json --threads 1,2,4,8,16 --out results/speedup.csv
+./build/socsim sweep --sweep sweeps/matmul_l2.json --threads 8 --out results/matmul_l2.csv
+./build/socsim bench --sweep sweeps/speedup.json --threads 1,2,4,8,16 --out results/speedup.csv
 ```
 
-The current core skeleton builds on Linux with:
+### Building and reproducing the results
+
+Tested on Ubuntu 26.04 (WSL2) with GCC 14.4 and CMake 4.4 from the `ece4122-6122` conda environment, riscv64-unknown-elf-gcc 14.2, and Python 3.11 with matplotlib 3.11.
 
 ```sh
+# simulator, CLI, and checks (nlohmann/json is downloaded if it is not installed)
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 ./build/socsim_tests
+
+# optional: rebuild the ELF files (needs riscv64-unknown-elf-gcc)
+make -C programs
+
+# results 3, 4 and 5 (run from the repository root; paths in sweeps/ are relative to it)
+./build/socsim sweep --sweep sweeps/matmul_l2.json --threads 8 --out results/matmul_l2.csv
+./build/socsim bench --sweep sweeps/speedup.json --threads 1,2,4,8,16 --out results/speedup.csv
+
+# plots
+python tools/plot_speedup.py results/speedup.csv --out results/speedup.png
+python tools/plot_sweep.py results/matmul_l2.csv --x l2.size_bytes --y l2_misses --out results/matmul_l2_misses.png
+python tools/plot_sweep.py results/matmul_l2.csv --x l2.size_bytes --y gpu_cycles --out results/matmul_l2_cycles.png
 ```
 
-nlohmann/json is downloaded automatically if it is not installed. The commands above currently verify only the skeleton; the run, sweep, and bench examples require unfinished components and ELF programs. The report will list the tested GCC and CMake versions and the exact commands used to reproduce each result.
+`socsim bench` throws if any configuration's result differs between worker counts, so a finished benchmark also confirms result 5.
 
 ### Architecture
 
@@ -111,18 +126,79 @@ The CPU and GPU share one decoder and executor, which keeps the instruction set 
 4. **Parallel sweep:** a sweep of at least 64 configurations is timed with 1, 2, 4, 8, and 16 workers and plotted as a speedup graph.
 5. **Determinism:** every per-configuration result is identical across all worker counts.
 
+### Results
+
+All numbers come from `configs/default.json` (4 warps of 16 lanes, 8 KB GPU L1, 64 KB L2 with a 10-cycle hit, DRAM 100 cycles at 16 B/cycle). GPU cycles are from launch to the completion fence; they isolate the kernel from the CPU's setup and checking loops, which dominate total cycles.
+
+**1. Coalescing**
+
+| | `vecadd` | `vecadd_strided` |
+| --- | --- | --- |
+| Passed | yes | yes |
+| Cache lines per warp memory instruction | 1.00 | 14.58 |
+| GPU L1 hit rate | 30.1% | 6.8% |
+| GPU cycles | 2,522 | 3,299 |
+
+Why: in `vecadd` the 16 lanes of a warp read 16 neighbouring words, which is exactly one 64 B line, so each warp memory instruction is one request. In `vecadd_strided` each lane owns its own 16-element chunk, so neighbouring lanes are a full line apart and one instruction touches 16 different lines (14.58 on average, because the scalar loads of `args` are still one line). Each cache port moves one line per cycle, so those 16 lines queue for 16 port slots, and the extra lines also push useful data out of the 8 KB GPU L1 (6.8% hits instead of 30.1%).
+
+**2. Divergence**
+
+| | `branchy` | `branchy_aligned` |
+| --- | --- | --- |
+| Passed | yes | yes |
+| Divergence efficiency | 50.6% | 100.0% |
+| Warp instructions issued | 6,180 | 3,156 |
+| GPU cycles | 7,268 | 4,323 |
+
+Why: in `branchy` even and odd elements take different loops, and with the grid-stride loop element parity equals lane parity, so every warp splits in half at the branch. The warp runs the left loop with 8 lanes active and then the right loop with the other 8, which halves the useful work per issue (50.6%, slightly above half because the code around the branch still runs on all 16 lanes) and nearly doubles the warp instructions issued. In `branchy_aligned` the branch depends on `i / 16`, which is the same for every lane of a warp, so all 16 lanes take the same side and the same work finishes in about 40% fewer GPU cycles.
+
+**3. L2 size** (`sweeps/matmul_l2.json`, 64 x 64 matmul, 48 KB working set)
+
+| L2 size | 4 KB | 8 KB | 16 KB | 32 KB | 64 KB | 128 KB |
+| --- | --- | --- | --- | --- | --- | --- |
+| L2 misses | 17,666 | 17,666 | 6,536 | 1,158 | 770 | 770 |
+| GPU cycles | 519,842 | 519,842 | 251,969 | 130,003 | 125,638 | 125,638 |
+| Total cycles | 665,853 | 665,853 | 397,668 | 269,359 | 245,026 | 245,026 |
+
+![L2 misses vs L2 size](results/matmul_l2_misses.png)
+
+Why: A, B and C together are 48 KB. While the L2 is smaller than B alone (16 KB), every row of the multiply evicts the B lines the next row needs, so almost every L1 miss also misses in the L2 and goes to DRAM. As the L2 grows, more of the working set stays resident, and from 64 KB everything fits, so doubling again to 128 KB changes nothing. The 770 misses left at that point are cold misses: the first touch of each line, which no cache size can avoid.
+
+**4. Parallel sweep** (`sweeps/speedup.json`: 64 matmul configurations, 4 L2 sizes x 4 DRAM latencies x 4 DRAM bandwidths, all with distinct results)
+
+| Workers | 1 | 2 | 4 | 8 | 16 |
+| --- | --- | --- | --- | --- | --- |
+| Seconds | 3.140 | 1.641 | 0.870 | 0.562 | 0.447 |
+| Speedup | 1.00 | 1.91 | 3.61 | 5.59 | 7.02 |
+
+![Sweep speedup](results/speedup.png)
+
+Why: each configuration is an independent simulation with its own `Simulator`, so the workers share no state and need no locks, and the speedup is close to ideal up to 4 workers. It bends after that because 64 configurations split into only about 4 per worker at 16 workers, so the slowest configuration in each worker's share sets the finish time, and the fixed costs of starting threads and loading the ELF file for every run become a larger fraction of a 0.45 s run.
+
+**5. Determinism.** `socsim bench` compared every CSV row at 1, 2, 4, 8, and 16 workers and found no difference. `tests/test_determinism.cpp` repeats the check for `sweeps/vecadd.json` and `sweeps/matmul_l2.json` on every build.
+
+Why: the thread count only changes which worker runs a configuration and when, never what it computes. Each worker builds its own `Simulator`, which has no shared or global state, and writes only `results[i]` for the index `i` it claimed from the atomic counter, so the output order is the point order rather than the finishing order. Floating-point columns are always printed with exactly 4 decimals, so identical results always produce identical CSV text.
+
+### Limitations
+
+- The number of warps is chosen by each program (`#define WARPS 4`), not by `gpu.num_warps` in the configuration, so sweeping that key has no effect on the example programs.
+- Caches track tags only and every write allocates; there is no write-back traffic or coherence.
+- Each cache and the DRAM bus serve one request at a time in arrival order. There are no MSHRs, banks, or request scheduling.
+- `branchy_aligned` assumes 16 lanes per warp (`WARP_SIZE` in its source must match `gpu.warp_size`).
+
 ### Must-have checklist
 
-- [ ] CMake targets for the simulator library and the `socsim` executable.
-- [ ] Configuration, memory request, statistics, and event types.
-- [ ] Flat memory, caches, DRAM, memory routing, and configuration parsing.
-- [ ] ELF loading and the shared RV32IM decoder and executor.
-- [ ] CPU core with the doorbell and fence addresses.
-- [ ] GPU core with lane CSRs, lowest-PC divergence, and the coalescer.
-- [ ] The five example sources and precompiled ELF binaries.
-- [ ] Instruction, cache, coalescer, end-to-end, and determinism checks.
-- [ ] Parallel sweep runner, CSV output, and plotting script.
-- [ ] The five measurable results, build instructions, and a demo video.
+- [x] CMake targets for the simulator library and the `socsim` executable.
+- [x] Configuration, memory request, statistics, and event types.
+- [x] Flat memory, caches, DRAM, memory routing, and configuration parsing.
+- [x] ELF loading and the shared RV32IM decoder and executor.
+- [x] CPU core with the doorbell and fence addresses.
+- [x] GPU core with lane CSRs, lowest-PC divergence, and the coalescer.
+- [x] The five example sources and precompiled ELF binaries.
+- [x] Instruction, cache, coalescer, end-to-end, and determinism checks.
+- [x] Parallel sweep runner, CSV output, and plotting script.
+- [x] The five measurable results and build instructions.
+- [ ] Demo video.
 
 ## Should-have: desktop replay window
 
@@ -216,10 +292,10 @@ cpu_gpu_simulator/
 ├── programs/
 │   ├── Makefile           # Rebuilds bin/*.elf with a RISC-V GCC
 │   ├── src/               # Five workloads; common/ has crt0, linker script, socsim.h
-│   └── bin/               # Planned RV32IM ELF files (currently empty)
+│   └── bin/               # Precompiled RV32IM ELF files for the five workloads
 ├── results/               # Reports, CSV files, and plots
 ├── src/                   # Component implementations
-├── sweeps/                # Experiment definitions (vecadd, matmul_l2)
+├── sweeps/                # Experiment definitions (vecadd, matmul_l2, speedup)
 ├── tests/                 # Checks using a small built-in framework (check.hpp)
 └── tools/                 # plot_sweep.py, plot_speedup.py
 ```

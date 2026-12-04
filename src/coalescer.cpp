@@ -21,7 +21,8 @@ std::vector<MemRequest> coalesce(const std::vector<MemRequest>& lane_requests,
     const Requester src = lane_requests.front().source;
 
     // one request per line, each a full line in size
-    for (Addr line : lines) out.push_back(MemRequest{line, line_bytes, is_write, src});
+    for (Addr line : lines)
+        out.push_back(MemRequest{line, line_bytes, is_write, src});
     return out;
 }
 

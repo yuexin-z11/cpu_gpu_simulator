@@ -103,7 +103,8 @@ void GpuCore::issue(Warp& w, Cycle now) {
             coalesce(lane_reqs, mem_.gpu_l1().config().line_bytes);
         // the warp waits for its slowest line
         Cycle worst = 0;
-        for (const MemRequest& q : lines) worst = std::max(worst, mem_.access(now, q));
+        for (const MemRequest& q : lines)
+            worst = std::max(worst, mem_.access(now, q));
         t += worst;
         ++stats_.warp_mem_instructions;
         stats_.cache_line_requests += lines.size();
@@ -122,7 +123,7 @@ void GpuCore::step(Cycle now) {
     if (!busy_) return;
     const std::uint32_t i = select_warp(now);
     if (i < warps_.size()) issue(warps_[i], now);
-    
+
     // the kernel ends when every warp is done and its last instruction has finished
     for (const Warp& w : warps_) {
         if (!w.done()) return;

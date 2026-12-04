@@ -57,10 +57,33 @@ std::vector<std::string> csv_row(const RunResult& r, std::uint32_t warp_size) {
 
 std::string format_summary(const RunResult& r, std::uint32_t warp_size) {
     std::ostringstream out;
-    out << (r.passed ? "PASS" : "FAIL") << "  (" << r.exit_reason << ")\n"
+    out << (r.passed ? "PASS" : "FAIL") << "  (" << r.exit_reason << ", exit code " << r.exit_code
+        << ")\n"
         << "total cycles: " << r.total_cycles << '\n';
-    // TODO: CPU/GPU stats, hit rates, divergence efficiency, lines/request
-    (void)warp_size;
+
+    // cpu: instructions and where its time went
+    out << "cpu: " << r.cpu.instructions << " instructions, " << r.cpu.mem_stall_cycles
+        << " memory stall cycles\n";
+
+    // gpu: work done and the two SIMT metrics
+    out << std::fixed << std::setprecision(1);
+    out << "gpu: " << r.gpu.cycles << " cycles, " << r.gpu.warp_instructions
+        << " warp instructions\n"
+        << "  divergence efficiency: " << 100.0 * r.gpu.divergence_efficiency(warp_size) << "%\n";
+    out << std::setprecision(2)
+        << "  cache lines per warp memory instruction: " << r.gpu.lines_per_mem_instruction()
+        << '\n';
+
+    // caches: hit rate as a percentage, then the raw counts
+    out << std::setprecision(1);
+    const auto cache_line = [&out](const char* name, const CacheStats& c) {
+        out << name << ": " << 100.0 * c.hit_rate() << "% hits (" << c.hits << " hits, " << c.misses
+            << " misses)\n";
+    };
+    cache_line("cpu L1", r.cpu_l1);
+    cache_line("gpu L1", r.gpu_l1);
+    cache_line("L2", r.l2);
+    out << "dram: " << r.dram.requests << " requests, " << r.dram.bytes << " bytes\n";
     return out.str();
 }
 

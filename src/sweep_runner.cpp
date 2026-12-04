@@ -106,8 +106,7 @@ std::vector<RunResult> run_sweep(const SweepSpec& spec, unsigned threads) {
     std::vector<RunResult> results(n);
     if (n == 0) return results;
     // at least one worker, and never more workers than points
-    const unsigned workers =
-        static_cast<unsigned>(std::min<std::size_t>(std::max(threads, 1u), n));
+    const unsigned workers = static_cast<unsigned>(std::min<std::size_t>(std::max(threads, 1u), n));
 
     // next point index to hand out, shared by every worker
     std::atomic<std::size_t> next{0};
@@ -135,9 +134,11 @@ std::vector<RunResult> run_sweep(const SweepSpec& spec, unsigned threads) {
     };
 
     std::vector<std::thread> pool;
-    for (unsigned w = 0; w < workers; ++w) pool.emplace_back(worker);
+    for (unsigned w = 0; w < workers; ++w)
+        pool.emplace_back(worker);
     // wait for every worker before touching results
-    for (std::thread& t : pool) t.join();
+    for (std::thread& t : pool)
+        t.join();
 
     if (error) std::rethrow_exception(error);
     return results;

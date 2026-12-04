@@ -100,12 +100,12 @@ TEST(execute_branches) {
     // every branch below sits at address 0x100
     regs.pc = 0x100;
 
-    // blt x1, x2, 8  
+    // blt x1, x2, 8
     // taken
     ExecResult r = execute(decode(0x0020C463), regs, mem, no_csrs);
     EXPECT_EQ(r.next_pc, 0x108u);
 
-    // bltu x1, x2, 8 
+    // bltu x1, x2, 8
     // not taken
     r = execute(decode(0x0020E463), regs, mem, no_csrs);
     EXPECT_EQ(r.next_pc, 0x104u);
@@ -127,20 +127,20 @@ TEST(execute_jumps) {
     FlatMemory mem(64);
 
     // jal x1, 2052 at 0x100
-    regs.pc = 0x100;
+    regs.pc      = 0x100;
     ExecResult r = execute(decode(0x005000EF), regs, mem, no_csrs);
     EXPECT_EQ(regs.x[1], 0x104u);
     EXPECT_EQ(r.next_pc, 0x904u);
 
     // ret (jalr x0, 0(x1)) at 0x904
     regs.pc = 0x904;
-    r = execute(decode(0x00008067), regs, mem, no_csrs);
+    r       = execute(decode(0x00008067), regs, mem, no_csrs);
     EXPECT_EQ(r.next_pc, 0x104u);
     EXPECT_EQ(regs.x[0], 0u);
 
     // jalr x1, 1(x1) at 0x200  (rd == rs1, odd target)
     regs.pc = 0x200;
-    r = execute(decode(0x001080E7), regs, mem, no_csrs);
+    r       = execute(decode(0x001080E7), regs, mem, no_csrs);
     EXPECT_EQ(r.next_pc, 0x104u);
     EXPECT_EQ(regs.x[1], 0x204u);
 }

@@ -13,7 +13,7 @@ option(SOCSIM_BUILD_GUI   "Build the socsim-gui replay window (needs a display t
 option(SOCSIM_BUILD_CUDA  "Build the socsim-cuda trend check (needs the CUDA Toolkit)" OFF)
 option(SOCSIM_FETCH_DEPS  "Download dependencies that are not found" ON)
 
-# Look inside an activated conda environment (ece4122-6122) first.
+# look inside an activated conda environment (ece4122-6122) first
 if(DEFINED ENV{CONDA_PREFIX})
   list(APPEND CMAKE_PREFIX_PATH "$ENV{CONDA_PREFIX}")
 endif()
@@ -33,7 +33,7 @@ else()
   message(STATUS "nlohmann/json: package config")
 endif()
 
-# ------------------------------------------------------------ Warnings ------
+# ------------------------------------------------------------ warnings ------
 function(socsim_warnings target)
   if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
@@ -42,7 +42,7 @@ function(socsim_warnings target)
   endif()
 endfunction()
 
-# ------------------------------------------------------------ Library -------
+# ------------------------------------------------------------ library -------
 add_library(socsim_core
   src/config.cpp
   src/flat_memory.cpp
@@ -66,12 +66,12 @@ find_package(Threads REQUIRED)
 target_link_libraries(socsim_core PUBLIC Threads::Threads)
 socsim_warnings(socsim_core)
 
-# ------------------------------------------------------------ CLI -----------
+# ------------------------------------------------------------ cli -----------
 add_executable(socsim app/main.cpp)
 target_link_libraries(socsim PRIVATE socsim_core)
 socsim_warnings(socsim)
 
-# ------------------------------------------------------------ Tests ---------
+# ------------------------------------------------------------ tests ---------
 if(SOCSIM_BUILD_TESTS)
   enable_testing()
   add_executable(socsim_tests
@@ -98,7 +98,7 @@ if(SOCSIM_BUILD_TESTS)
   add_test(NAME socsim_tests COMMAND socsim_tests)
 endif()
 
-# ------------------------------------------------------------ Optional ------
+# ------------------------------------------------------------ optional ------
 if(SOCSIM_BUILD_GUI)
   add_subdirectory(gui)
 endif()

@@ -15,7 +15,8 @@ static void put16(std::vector<std::uint8_t>& v, std::size_t at, std::uint16_t x)
     v[at + 1] = static_cast<std::uint8_t>(x >> 8);
 }
 static void put32(std::vector<std::uint8_t>& v, std::size_t at, std::uint32_t x) {
-    for (std::size_t i = 0; i < 4; ++i) v[at + i] = static_cast<std::uint8_t>(x >> (8 * i));
+    for (std::size_t i = 0; i < 4; ++i)
+        v[at + i] = static_cast<std::uint8_t>(x >> (8 * i));
 }
 
 // writes `bytes` to a temp file and returns its path
@@ -97,7 +98,7 @@ TEST(elf_rejects_bad_files) {
 
     // wrong magic number
     std::vector<std::uint8_t> f = tiny_elf();
-    f[1] = 'X';
+    f[1]                        = 'X';
     EXPECT_THROW(load_elf(write_temp("socsim_bad_magic.elf", f), mem));
 
     // an x86-64 machine number (62) instead of RISC-V

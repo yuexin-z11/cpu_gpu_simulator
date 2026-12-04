@@ -99,10 +99,10 @@ nlohmann::json config_to_json(const ChipConfig& c) {
                 {"branch_cycles", c.cpu.branch_cycles}};
     j["gpu"] = {{"num_warps", c.gpu.num_warps}, {"warp_size", c.gpu.warp_size}};
     // the three caches share one writer
-    j["cpu_l1"] = cache_to_json(c.cpu_l1);
-    j["gpu_l1"] = cache_to_json(c.gpu_l1);
-    j["l2"]     = cache_to_json(c.l2);
-    j["dram"]   = {{"latency", c.dram.latency}, {"bytes_per_cycle", c.dram.bytes_per_cycle}};
+    j["cpu_l1"]     = cache_to_json(c.cpu_l1);
+    j["gpu_l1"]     = cache_to_json(c.gpu_l1);
+    j["l2"]         = cache_to_json(c.l2);
+    j["dram"]       = {{"latency", c.dram.latency}, {"bytes_per_cycle", c.dram.bytes_per_cycle}};
     j["max_cycles"] = c.max_cycles;
     return j;
 }

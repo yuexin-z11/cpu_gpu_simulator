@@ -28,9 +28,9 @@ bool Cache::access(Addr addr, bool is_write) {
     ++use_counter_;
 
     // split the address into set index and tag
-    const Addr line = addr / cfg_.line_bytes;
+    const Addr line         = addr / cfg_.line_bytes;
     const std::uint32_t set = line % num_sets_;
-    const Addr tag = line / num_sets_;
+    const Addr tag          = line / num_sets_;
 
     // first Line of this set
     Line* ways = &lines_[static_cast<std::size_t>(set) * cfg_.ways];

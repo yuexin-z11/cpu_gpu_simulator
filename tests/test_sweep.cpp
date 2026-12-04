@@ -13,7 +13,7 @@ using namespace socsim;
 // matmul at four L2 sizes, built by hand (load_sweep comes later)
 static SweepSpec matmul_l2_spec() {
     SweepSpec spec;
-    spec.program = SOCSIM_SOURCE_DIR "/programs/bin/matmul.elf";
+    spec.program          = SOCSIM_SOURCE_DIR "/programs/bin/matmul.elf";
     const ChipConfig base = load_config(SOCSIM_SOURCE_DIR "/configs/default.json");
     for (std::uint32_t size : {4096u, 16384u, 32768u, 65536u}) {
         SweepPoint p;
@@ -31,7 +31,8 @@ TEST(sweep_results_match_their_points) {
     const std::vector<RunResult> runs = run_sweep(spec, 4);
 
     EXPECT_EQ(runs.size(), 4u);
-    for (const RunResult& r : runs) EXPECT_EQ(r.passed, true);
+    for (const RunResult& r : runs)
+        EXPECT_EQ(r.passed, true);
     // a bigger L2 never misses more, so the slots are in point order
     for (std::size_t i = 1; i < runs.size(); ++i) {
         EXPECT(runs[i].l2.misses <= runs[i - 1].l2.misses);
@@ -69,7 +70,7 @@ TEST(sweep_load_cross_product_order) {
             "gpu.num_warps": [2, 4]
         }
     })");
-    const SweepSpec spec = load_sweep(path);
+    const SweepSpec spec   = load_sweep(path);
 
     EXPECT_EQ(spec.program, std::string("x.elf"));
     // 2 x 3 combinations

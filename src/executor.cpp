@@ -108,27 +108,27 @@ ExecResult execute(const DecodedInst& inst, RegFile& regs, FlatMemory& mem,
     // lb: load byte (sign-extended)
     case Op::lb:
         regs.x[inst.rd] = static_cast<Word>(static_cast<std::int8_t>(mem.read8(addr)));
-        r.mem = MemRequest{addr, 1, false, Requester::cpu};
+        r.mem           = MemRequest{addr, 1, false, Requester::cpu};
         break;
     // lh: load halfword (sign-extended)
     case Op::lh:
         regs.x[inst.rd] = static_cast<Word>(static_cast<std::int16_t>(mem.read16(addr)));
-        r.mem = MemRequest{addr, 2, false, Requester::cpu};
+        r.mem           = MemRequest{addr, 2, false, Requester::cpu};
         break;
     // lw: load word
     case Op::lw:
         regs.x[inst.rd] = mem.read32(addr);
-        r.mem = MemRequest{addr, 4, false, Requester::cpu};
+        r.mem           = MemRequest{addr, 4, false, Requester::cpu};
         break;
     // lbu: load byte unsigned (zero-extended)
     case Op::lbu:
         regs.x[inst.rd] = static_cast<Word>(mem.read8(addr));
-        r.mem = MemRequest{addr, 1, false, Requester::cpu};
+        r.mem           = MemRequest{addr, 1, false, Requester::cpu};
         break;
     // lhu: load halfword unsigned (zero-extended)
     case Op::lhu:
         regs.x[inst.rd] = static_cast<Word>(mem.read16(addr));
-        r.mem = MemRequest{addr, 2, false, Requester::cpu};
+        r.mem           = MemRequest{addr, 2, false, Requester::cpu};
         break;
     // sb: store byte (low 8 bits of rs2)
     case Op::sb:
@@ -154,8 +154,8 @@ ExecResult execute(const DecodedInst& inst, RegFile& regs, FlatMemory& mem,
         break;
     // mulhsu: high 32 bits, signed rs1 * unsigned rs2
     case Op::mulhsu:
-        regs.x[inst.rd] = static_cast<Word>(
-            (static_cast<std::int64_t>(sa) * static_cast<std::int64_t>(b)) >> 32);
+        regs.x[inst.rd] =
+            static_cast<Word>((static_cast<std::int64_t>(sa) * static_cast<std::int64_t>(b)) >> 32);
         break;
     // mulhu: high 32 bits, unsigned * unsigned
     case Op::mulhu:
@@ -226,7 +226,7 @@ ExecResult execute(const DecodedInst& inst, RegFile& regs, FlatMemory& mem,
 
     // x0 is always 0, so undo any write to it
     regs.x[0] = 0;
-    
+
     return r;
 }
 
