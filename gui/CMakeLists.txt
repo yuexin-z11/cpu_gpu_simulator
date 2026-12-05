@@ -51,9 +51,11 @@ endif()
 # neither ships a CMake build, so their sources are compiled here
 # release archives download much faster than a full git clone
 FetchContent_Declare(imgui
-  URL https://github.com/ocornut/imgui/archive/refs/tags/v1.91.9b.tar.gz)
+  URL https://github.com/ocornut/imgui/archive/refs/tags/v1.91.9b.tar.gz
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 FetchContent_Declare(implot
-  URL https://github.com/epezent/implot/archive/refs/tags/v0.16.tar.gz)
+  URL https://github.com/epezent/implot/archive/refs/tags/v0.16.tar.gz
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 FetchContent_MakeAvailable(imgui implot)
 
 add_library(socsim_imgui STATIC

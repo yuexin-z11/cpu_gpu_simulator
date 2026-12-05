@@ -1,7 +1,7 @@
 # SoCSim: A CPU–GPU System Simulator
 
 **Author:** Yuexin Zhang  
-**Status:** Must-have tier implemented. The simulator, the five workloads, and the parallel sweep runner are complete, 55 checks pass, and all five measurable results are recorded below. The demo video, the replay window, and the CUDA trend check are still to do.
+**Status:** Must-have tier complete and submitted as the ECE 6122 final project (December 2026). The simulator, the five workloads, and the parallel sweep runner are implemented, 55 checks pass, and all five measurable results are recorded below. Work continues on the should-have tier: the replay window and the CUDA trend check.
 
 SoCSim is a cycle-counting simulator for a small chip with an RV32IM CPU, a SIMT GPU, and shared memory. It is a deterministic C++17 library with a command-line program, a parallel sweep runner, and a desktop window that replays recorded runs. Its cycle counts are intended for comparing configurations, not predicting a commercial chip.
 
@@ -198,7 +198,7 @@ Why: the thread count only changes which worker runs a configuration and when, n
 - [x] Instruction, cache, coalescer, end-to-end, and determinism checks.
 - [x] Parallel sweep runner, CSV output, and plotting script.
 - [x] The five measurable results and build instructions.
-- [ ] Demo video.
+- [x] Demo video.
 
 ## Should-have: desktop replay window
 
