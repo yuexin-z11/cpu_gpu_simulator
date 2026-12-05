@@ -1,3 +1,4 @@
+# SoCSim: simulator library (socsim_core), the socsim CLI, and the socsim_tests checks
 cmake_minimum_required(VERSION 3.16)
 project(socsim LANGUAGES CXX)
 
@@ -27,7 +28,8 @@ if(NOT TARGET nlohmann_json::nlohmann_json)
   message(STATUS "nlohmann/json: not found - fetching 3.11.3")
   include(FetchContent)
   FetchContent_Declare(nlohmann_json
-    URL https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz)
+    URL https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
   FetchContent_MakeAvailable(nlohmann_json)
 else()
   message(STATUS "nlohmann/json: package config")

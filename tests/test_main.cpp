@@ -1,9 +1,13 @@
+// runs every registered check and prints one line per test
+// exits 0 only if all of them pass
+
 #include <exception>
 
 #include "check.hpp"
 
 int main() {
     int failed = 0;
+    // a failed EXPECT throws check::Failure; anything else is an unexpected exception
     for (const auto& t : check::registry()) {
         try {
             t.fn();
