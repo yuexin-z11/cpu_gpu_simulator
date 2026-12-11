@@ -18,17 +18,27 @@ Cycle MemorySystem::access(Cycle now, const MemRequest& req) {
     // L1: wait for its port (one line at a time), then look up the tag
     const Cycle l1_start = l1.reserve_port(now);
     Cycle t              = (l1_start - now) + l1.config().hit_latency;
-    if (l1.access(req.addr, req.is_write)) return t;
+    const bool l1_hit    = l1.access(req.addr, req.is_write);
+    record_cache(l1_start, req.source == Requester::gpu ? 1u : 0u, l1_hit);
+    if (l1_hit) return t;
 
     // L1 miss -> shared L2; its port is free only after the L1 lookup is done
     const Cycle l2_start = l2_.reserve_port(now + t);
     t                    = (l2_start - now) + l2_.config().hit_latency;
-    if (l2_.access(req.addr, req.is_write)) return t;
+    const bool l2_hit    = l2_.access(req.addr, req.is_write);
+    record_cache(l2_start, 2u, l2_hit);
+    if (l2_hit) return t;
 
     // L2 miss -> DRAM fetches one full L2 line, starting after the L1 and L2 lookups
-    const Cycle done = dram_.access(now + t, l2_.config().line_bytes);
+    const std::uint32_t line = l2_.config().line_bytes;
+    const Cycle done         = dram_.access(now + t, line);
+    if (log_) log_->record(now + t, EventKind::dram_access, 0, line);
     // dram returns a finish time, so turn it back into a latency
     return done - now;
+}
+
+void MemorySystem::record_cache(Cycle when, std::uint32_t id, bool hit) {
+    if (log_) log_->record(when, EventKind::cache_access, id, hit ? 1u : 0u);
 }
 
 }  // namespace socsim

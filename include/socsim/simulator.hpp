@@ -16,6 +16,9 @@ namespace socsim {
 class Simulator {
 public:
     explicit Simulator(const ChipConfig& cfg);
+    // the cores and memory system point at each other and at the log, so a copy would dangle
+    Simulator(const Simulator&)            = delete;
+    Simulator& operator=(const Simulator&) = delete;
 
     void load_program(const std::string& elf_path);
 

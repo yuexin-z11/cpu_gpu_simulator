@@ -92,7 +92,11 @@ if(SOCSIM_BUILD_TESTS)
     tests/test_cache.cpp
     tests/test_coalescer.cpp
     tests/test_end_to_end.cpp
-    tests/test_determinism.cpp)
+    tests/test_determinism.cpp
+    tests/test_replay.cpp
+    gui/replay.cpp)
+  # the replay logic has no OpenGL dependency, so it is tested here
+  target_include_directories(socsim_tests PRIVATE gui)
   target_link_libraries(socsim_tests PRIVATE socsim_core)
   target_compile_definitions(socsim_tests PRIVATE
     SOCSIM_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
