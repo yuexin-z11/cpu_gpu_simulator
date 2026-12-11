@@ -249,20 +249,39 @@ To check that SoCSim's trends are realistic, the four GPU comparison workloads a
 | `branchy` | `branchy` |
 | `branchy_aligned` | `branchy_aligned` |
 
-Each kernel is timed with `cudaEvent` over repeated launches after a warm-up, checked against a CPU reference, and written to one CSV per machine (`results/cuda_trends_local.csv` and `results/cuda_trends_pace.csv`). The report places these timings next to SoCSim's cycle counts and metrics for the same pairs.
+Each kernel runs one thread per element on 16M-element arrays (64 MB each, far bigger than the GPU's L2), and its output is checked against a CPU reference. Timing uses `cudaEvent`: after a warm-up, each kernel is timed over 50 launches, 5 times, with the four kernels interleaved so they all see the same mix of GPU clock speeds; the fastest trial is kept. A laptop GPU's clock drifts with temperature, and without interleaving the kernel timed right after `branchy` was always measured on a hotter, slower GPU. One CSV is written per machine (`results/cuda_trends_local.csv` and `results/cuda_trends_pace.csv`), and `socsim-cuda` exits with an error if any kernel's output is wrong.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSOCSIM_BUILD_CUDA=ON
 cmake --build build -j
-./build/socsim-cuda --out results/cuda_trends_local.csv   # or cuda_trends_pace.csv on PACE-ICE
+./build/cuda/socsim-cuda --out results/cuda_trends_local.csv   # or cuda_trends_pace.csv on PACE-ICE
 ```
 
 `socsim-cuda` is a separate target behind `-DSOCSIM_BUILD_CUDA=ON`, so the simulator, sweeps, and window build without a GPU or the CUDA Toolkit. It never links into or changes the simulator library.
 
-- [ ] `socsim-cuda` target with the four kernels and CPU result checks.
-- [ ] Timing harness and CSV output.
-- [ ] Runs recorded on both the local GPU and a PACE-ICE GPU node.
-- [ ] Side-by-side table of CUDA and SoCSim trends in the report.
+### CUDA results
+
+Local GPU: NVIDIA GeForce RTX 3080 Ti Laptop GPU (sm_86), CUDA runtime 12.9, driver 13.0 (WSL2).
+
+| Kernel | ms per launch | Correct |
+| --- | --- | --- |
+| `vecadd` | 0.479 | yes |
+| `vecadd_strided` | 5.339 | yes |
+| `branchy` | 1.416 | yes |
+| `branchy_aligned` | 0.842 | yes |
+
+| Comparison | SoCSim (GPU cycles) | RTX 3080 Ti (time) | Same direction |
+| --- | --- | --- | --- |
+| strided vs coalesced | 1.31x slower (3,299 vs 2,522) | 11.15x slower | yes |
+| divergent vs aligned | 1.68x slower (7,268 vs 4,323) | 1.68x slower | yes |
+
+Both trends hold on real hardware. The divergence slowdown matches SoCSim closely, because both run the same two equal-length loops one after the other. The coalescing slowdown is much larger on the real GPU: its 16M-element arrays stream from DRAM, where every strided warp access moves 32 separate lines, while SoCSim's 1024-element vectors mostly fit in its caches, where the extra cost is only the cache port time.
+
+- [x] `socsim-cuda` target with the four kernels and CPU result checks.
+- [x] Timing harness and CSV output.
+- [x] Run recorded on the local GPU.
+- [ ] Run recorded on a PACE-ICE GPU node.
+- [x] Side-by-side table of CUDA and SoCSim trends.
 
 ## Stretch goals
 

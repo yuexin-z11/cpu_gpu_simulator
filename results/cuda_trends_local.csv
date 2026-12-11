@@ -1,0 +1,5 @@
+gpu,sm,cuda_runtime,driver,kernel,ms_per_launch,correct
+NVIDIA GeForce RTX 3080 Ti Laptop GPU,sm_86,12090,13030,vecadd,0.479007,1
+NVIDIA GeForce RTX 3080 Ti Laptop GPU,sm_86,12090,13030,vecadd_strided,5.33926,1
+NVIDIA GeForce RTX 3080 Ti Laptop GPU,sm_86,12090,13030,branchy,1.41611,1
+NVIDIA GeForce RTX 3080 Ti Laptop GPU,sm_86,12090,13030,branchy_aligned,0.841605,1
