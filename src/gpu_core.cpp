@@ -65,6 +65,12 @@ void GpuCore::issue(Warp& w, Cycle now) {
     const std::vector<std::uint32_t> active = w.active_lanes();
     const DecodedInst inst                  = decode(mem_.data().read32(pc));
 
+    // which lanes run this instruction, as bits (lane i -> bit i)
+    // taken now, before any lane can finish
+    std::uint32_t mask = 0;
+    for (std::uint32_t lane : active)
+        mask |= 1u << lane;
+
     // memory requests from this instruction, one per lane, before coalescing
     std::vector<MemRequest> lane_reqs;
 
@@ -115,8 +121,8 @@ void GpuCore::issue(Warp& w, Cycle now) {
     ++stats_.warp_instructions;
     // for divergence efficiency: active lanes / warp size
     stats_.active_lane_sum += active.size();
-    // record the issue for the replay window
-    log_.record(now, EventKind::warp_issue, w.id(), static_cast<std::uint32_t>(active.size()));
+    // record which lanes issued, for the replay window
+    log_.record(now, EventKind::warp_issue, w.id(), mask);
 }
 
 void GpuCore::step(Cycle now) {

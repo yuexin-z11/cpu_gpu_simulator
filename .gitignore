@@ -10,3 +10,6 @@ __pycache__/
 
 # submitted final project archive (kept locally)
 Final_Project.zip
+
+# replay window screenshots (--screenshot)
+*.ppm

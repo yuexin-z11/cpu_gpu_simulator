@@ -202,34 +202,40 @@ Why: the thread count only changes which worker runs a configuration and when, n
 
 ## Should-have: desktop replay window
 
-After the must-have results are recorded, add `socsim-gui`, a desktop window built with GLFW, OpenGL, Dear ImGui, and ImPlot. It reuses the dependency approach from my ECE 6122 Lab 3 build: search the active conda environment first, fetch missing libraries with CMake FetchContent, and load OpenGL functions through GLFW instead of linking libGL on Linux.
+`socsim-gui` is a desktop window built with GLFW, OpenGL, Dear ImGui, and ImPlot. It reuses the dependency approach from my ECE 6122 Lab 3 build: search the active conda environment first, fetch missing libraries with CMake FetchContent, and load OpenGL functions through GLFW instead of linking libGL on Linux.
 
 ```sh
-./build/socsim-gui                                  # choose config and program in the window
-./build/socsim-gui --program programs/bin/branchy.elf
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSOCSIM_BUILD_GUI=ON
+cmake --build build -j
+
+./build/gui/socsim-gui                                       # pick a program and chip in the window
+./build/gui/socsim-gui --program programs/bin/branchy.elf    # run one straight away
+./build/gui/socsim-gui --program programs/bin/branchy.elf --cursor 15105 --screenshot shot.ppm
 ```
 
-The window calls the same simulator library, records an event log for the run, and replays it. It never changes simulation results.
+The window runs the program through the same simulator library with event recording turned on, then replays the run. Recording never changes a result (`tests/test_replay.cpp` checks this).
 
-```text
-┌─ SoCSim ───────────────────────────────────────────────────────────┐
-│ Config         │ Timeline: CPU setup │ launch │ GPU kernel │ fence │
-│  L1 size  [▾]  ├────────────────────────────────────────────────────┤
-│  L2 size  [▾]  │ Warp lanes (filled = active, empty = masked off)   │
-│  warps    [4]  │  W0 ■■■■■■■■□□□□□□□□   W1 ■■■■■■■■■■■■■■■■         │
-│  DRAM lat [..] ├────────────────────────────────────────────────────┤
-│ Program [▾]    │ Cache: L1/L2 hits and misses over time             │
-│ [Run] [Step]   ├────────────────────────────────────────────────────┤
-│ [Play] [Speed] │ PASS  cycles  L2 hit rate  lines/req  div. eff.    │
-└────────────────┴────────────────────────────────────────────────────┘
-```
+![Replay window on branchy, one third into the kernel](docs/replay_window.png)
 
-The window is a separate CMake target behind `-DSOCSIM_BUILD_GUI=ON`, so the CLI and sweeps still build and run on machines without a display. The window is built, run, and verified only on PACE-ICE, from a terminal opened inside an OnDemand Interactive Desktop session (a separate browser VS Code terminal does not share that display). The demo video will use it to show the coalescing and divergence comparisons side by side.
+| Panel | Shows |
+| --- | --- |
+| Config | Program picker; GPU L1 size, L2 size, warp size, DRAM latency and bandwidth; Run; jump, step, play, speed, and a cursor slider |
+| Timeline | CPU setup, GPU kernel, and CPU check as one bar, with the cursor |
+| Warp lanes | For each warp, its latest instruction at the cursor: one box per lane, filled if the lane was active |
+| Cache | Hits and misses of each cache up to the cursor, and each cache's cumulative hit rate over the run |
+| Stats | PASS/FAIL, total and GPU cycles, divergence efficiency, lines per memory instruction, hit rates, DRAM traffic |
 
-- [ ] `socsim-gui` target with GLFW, OpenGL, Dear ImGui, and ImPlot.
-- [ ] Configuration and program panels that start a run.
-- [ ] Timeline, warp-lane, cache, and statistics panels driven by the event log.
-- [ ] Step, play, and speed controls.
+The screenshot above is `branchy`: every warp is running only its even lanes, which is the divergence result as it happens.
+
+The simulator records these events when recording is on (`EventLog`): `warp_issue` with the active-lane mask, `cache_access` for every L1 and L2 lookup, `dram_access`, the kernel launch (`cpu_phase`), and `kernel_done`. `gui/replay.cpp` sorts them per warp and per cache, so each panel can answer "what was happening at cycle X" with a binary search.
+
+The window is a separate CMake target behind `-DSOCSIM_BUILD_GUI=ON`, so the CLI and sweeps still build and run on machines without a display. It runs locally under WSLg (software rendering is enough), and on PACE-ICE from a terminal opened inside an OnDemand Interactive Desktop session (a separate browser VS Code terminal does not share that display). `--screenshot` draws a few frames, saves one as a PPM image, and exits.
+
+- [x] `socsim-gui` target with GLFW, OpenGL, Dear ImGui, and ImPlot.
+- [x] Configuration and program panels that start a run.
+- [x] Timeline, warp-lane, cache, and statistics panels driven by the event log.
+- [x] Step, play, and speed controls.
+- [x] Window verified locally under WSLg.
 - [ ] Window verified on a PACE-ICE OnDemand Interactive Desktop.
 
 ## Should-have: CUDA trend check

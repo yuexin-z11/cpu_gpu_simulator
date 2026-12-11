@@ -5,7 +5,10 @@
 namespace socsim {
 
 Simulator::Simulator(const ChipConfig& cfg)
-    : cfg_(cfg), mem_(cfg), cpu_(cfg.cpu, mem_, log_), gpu_(cfg.gpu, mem_, log_) {}
+    : cfg_(cfg), mem_(cfg), cpu_(cfg.cpu, mem_, log_), gpu_(cfg.gpu, mem_, log_) {
+    // the memory system records cache and DRAM events into the same log
+    mem_.set_event_log(&log_);
+}
 
 void Simulator::load_program(const std::string& elf_path) {
     const LoadedProgram prog = load_elf(elf_path, mem_.data());
@@ -31,6 +34,8 @@ RunResult Simulator::run() {
         if (cpu_.doorbell_rung()) {
             cpu_.clear_doorbell();
             gpu_.launch(now_);
+            // mark the launch on the timeline (cpu_phase value 1 = launch)
+            log_.record(now_, EventKind::cpu_phase, 0, 1);
         }
         gpu_.step(now_);
         ++now_;
