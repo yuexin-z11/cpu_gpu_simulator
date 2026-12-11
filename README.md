@@ -1,330 +1,242 @@
 # SoCSim: A CPU–GPU System Simulator
 
 **Author:** Yuexin Zhang  
-**Status:** Must-have tier complete and submitted as the ECE 6122 final project (December 2026). The simulator, the five workloads, and the parallel sweep runner are implemented, 55 checks pass, and all five measurable results are recorded below. Work continues on the should-have tier: the replay window and the CUDA trend check.
+**Status:** The simulator, its five workloads, the parallel sweep runner, the replay window, and the CUDA trend check are complete, and 61 checks pass. The core was submitted as the ECE 6122 final project in December 2026. Still to do: verify the window and record the CUDA run on PACE-ICE (see [Running on PACE-ICE](#running-on-pace-ice)).
 
-SoCSim is a cycle-counting simulator for a small chip with an RV32IM CPU, a SIMT GPU, and shared memory. It is a deterministic C++17 library with a command-line program, a parallel sweep runner, and a desktop window that replays recorded runs. Its cycle counts are intended for comparing configurations, not predicting a commercial chip.
+SoCSim is a cycle-counting simulator of a small chip: an RV32IM CPU and a SIMT GPU, each with a private L1 cache, sharing an L2 cache and DRAM. The CPU runs a host program that prepares data and launches a kernel on the GPU; a run reports whether the program's result was correct, how many cycles it took, and where the time went. It is a deterministic C++17 library with a command-line program, a parallel sweep runner, and a window that replays a run. Its cycle counts are for comparing configurations, not for predicting a real chip.
 
-Work is split into 3 tiers so complete results exist even if later parts run long:
+## Quick start
 
-| Tier | Contents | Done when |
-| --- | --- | --- |
-| **Must-have** | CPU, GPU with divergence and coalescing, caches, DRAM, one-packet launch, sweep runner, the five workloads, the three comparisons, the speedup benchmark | All measurable results below are recorded |
-| **Should-have** | Desktop replay window (GLFW + OpenGL + Dear ImGui); CUDA trend check on a real NVIDIA GPU | Window replays every example workload; CUDA results recorded next to SoCSim's |
-| **Stretch** | Items under [Stretch goals](#stretch-goals) | Only started after the must-have results are recorded |
-
-## Must-have: core simulator
-
-### Model
-
-The CPU runs a host program that prepares data and launches one GPU kernel. The GPU executes groups of threads called warps. Each processor has a private L1 cache, and both share an L2 cache and DRAM. A run reports whether the program produced the correct result, its cycle count, and the main sources of delay.
-
-The must-have model deliberately keeps these simplifications:
-
-- **CPU:** in-order, one instruction at a time, fixed cycle cost per instruction class plus memory latency. No pipeline or branch prediction.
-- **Caches model timing only.** All data lives in one flat functional memory, and the caches track tags to decide hit or miss latency. This removes the need for cache coherence between the CPU and GPU L1 caches. Each cache has one port that moves `bytes_per_cycle` bytes per cycle (64 by default, one line), so a warp access that touches 16 lines waits for 16 port slots.
-- **DRAM:** fixed latency plus a bandwidth limit in bytes per cycle. No banks or request scheduling.
-- **Launch:** a single launch packet at a fixed address, a memory-mapped doorbell, and a completion fence. No multi-entry queue.
-- **GPU:** one GPU core with a configurable warp size, round-robin warp scheduling, one instruction per warp per issue. The number of warps comes from the program's launch packet (each example program launches 4).
-
-The example programs are C compiled with a RISC-V GCC. The test suite also loads small hand-assembled programs directly (`Simulator::load_words`), so the CPU-GPU launch path is checked without the toolchain.
-
-### GPU instruction set
-
-The GPU executes the **same RV32IM instruction set as the CPU**, in SIMT style: every lane of a warp runs the same kernel code on its own registers.
-
-- **Thread identity.** A kernel reads its lane ID, warp ID, and block size from read-only CSRs in the RISC-V custom user range (`0xCC0`–`0xCC2`) using the standard `csrr` instruction. The kernel arguments pointer is passed in `a0`. This needs no custom compiler support.
-- **Divergence.** Each lane has its own program counter. At each issue the warp executes the instruction at the lowest PC among its unfinished lanes, and only lanes at that PC are active. Lanes reconverge automatically when their PCs meet again after an `if`/`else` or a loop. Divergence efficiency is active lanes divided by warp size, averaged over issued instructions.
-- **Coalescing.** For each load or store, the coalescer groups the active lanes' addresses into distinct cache-line requests. The reported metric is cache lines per warp memory instruction.
-- **Unsupported on the GPU:** `ecall`, `ebreak`, `fence`, and CSRs other than the three above. A kernel ends when every lane executes `ret` from the kernel entry point.
-
-The CPU host code and the GPU kernel are compiled into one RV32IM ELF file. The launch packet holds the kernel entry address, the argument pointer, and the number of warps.
-
-### Inputs and outputs
-
-- **Chip configuration:** JSON describing cache geometry, GPU warp count and size, and DRAM latency and bandwidth.
-- **Program:** an RV32IM ELF binary. Precompiled ELF files for all five workloads are in `programs/bin/`, so no RISC-V compiler is needed to run them.
-- **Sweep:** JSON describing a base configuration and parameter values to explore.
-- **Single-run output:** PASS/FAIL, total cycles, CPU and GPU statistics, cache hit rates, divergence efficiency, and cache lines per warp memory instruction.
-- **Sweep output:** one CSV row per configuration, and a benchmark CSV with elapsed time at each worker count.
+Tested on Ubuntu 26.04 (WSL2) with GCC 14.4 and CMake 4.4 from the `ece4122-6122` conda environment, and Python 3.11 with matplotlib.
 
 ```sh
-./build/socsim run   --config configs/default.json --program programs/bin/vecadd.elf
-./build/socsim sweep --sweep sweeps/matmul_l2.json --threads 8 --out results/matmul_l2.csv
-./build/socsim bench --sweep sweeps/speedup.json --threads 1,2,4,8,16 --out results/speedup.csv
-```
-
-### Building and reproducing the results
-
-Tested on Ubuntu 26.04 (WSL2) with GCC 14.4 and CMake 4.4 from the `ece4122-6122` conda environment, riscv64-unknown-elf-gcc 14.2, and Python 3.11 with matplotlib 3.11.
-
-```sh
-# simulator, CLI, and checks (nlohmann/json is downloaded if it is not installed)
+# simulator, CLI, and the 61 checks (nlohmann/json is downloaded if it is not installed)
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 ./build/socsim_tests
 
-# optional: rebuild the ELF files (needs riscv64-unknown-elf-gcc)
-make -C programs
+# run one program on the default chip
+./build/socsim run --config configs/default.json --program programs/bin/vecadd.elf
 
-# results 3, 4 and 5 (run from the repository root; paths in sweeps/ are relative to it)
+# L2 size sweep, and the 64-configuration speedup benchmark at 1-16 threads
 ./build/socsim sweep --sweep sweeps/matmul_l2.json --threads 8 --out results/matmul_l2.csv
 ./build/socsim bench --sweep sweeps/speedup.json --threads 1,2,4,8,16 --out results/speedup.csv
 
 # plots
-python tools/plot_speedup.py results/speedup.csv --out results/speedup.png
 python tools/plot_sweep.py results/matmul_l2.csv --x l2.size_bytes --y l2_misses --out results/matmul_l2_misses.png
-python tools/plot_sweep.py results/matmul_l2.csv --x l2.size_bytes --y gpu_cycles --out results/matmul_l2_cycles.png
+python tools/plot_speedup.py results/speedup.csv --out results/speedup.png
 ```
 
-`socsim bench` throws if any configuration's result differs between worker counts, so a finished benchmark also confirms result 5.
+The five example programs are already compiled in `programs/bin/`. To rebuild them, install `riscv64-unknown-elf-gcc` and run `make -C programs`. Run every command from the repository root: the paths in `sweeps/` are relative to it.
 
-### Architecture
+## Design
 
-```text
-RV32IM CpuCore ── CPU L1 ──┐
-                           ├── shared L2 ── Dram      (timing)
-GpuCore/Warps ── GPU L1 ───┘
-       ▲                        FlatMemory            (data)
-       │ launch packet, doorbell, completion fence
-       └──────────── CpuCore
+### Model
 
-Simulator:   owns one chip and advances its clock
-SweepRunner: runs independent Simulators on std::thread workers
-```
+- **CPU:** in order, one instruction at a time, with a fixed cost per instruction class (1 cycle for ALU, 3 for multiply, 20 for divide) plus memory latency.
+- **GPU:** one core running warps (4 warps of 16 lanes by default), round-robin warp scheduling, one instruction per warp per issue.
+- **Caches:** private CPU and GPU L1s and a shared L2, set-associative with LRU. They track tags only: all data lives in one flat memory, so no coherence is needed. Each cache has one port that moves one 64 B line per cycle, so a warp access that touches 16 lines waits for 16 port slots.
+- **DRAM:** 100 cycles of latency and a 16 B/cycle bus; requests queue on the bus.
+- **Launch:** the CPU writes a launch packet (kernel address, arguments pointer, warp count), writes a doorbell address, and polls a completion fence that the GPU writes when every warp has finished.
 
-The host writes input data and the launch packet into memory, then writes the doorbell address. The GPU reads the packet and runs the kernel. When every warp finishes, the GPU writes a completion value to the fence address. The host polls the fence and then checks the result.
+### GPU instruction set
+
+The GPU executes **RV32IM, the same instruction set as the CPU**, in SIMT style: every lane of a warp runs the same kernel code on its own registers, so the CPU and GPU share one decoder and executor.
+
+- **Thread identity.** A kernel reads its lane ID, warp ID, and block size from read-only CSRs `0xCC0`–`0xCC2` with `csrr`, gets its arguments pointer in `a0`, and ends when every lane returns.
+- **Divergence.** Each lane has its own program counter. A warp issues the instruction at the lowest program counter among its unfinished lanes, and only lanes at that address are active; lanes rejoin when their addresses meet again. Divergence efficiency is active lanes divided by warp size, averaged over issued instructions.
+- **Coalescing.** For each load or store, the active lanes' addresses are merged into distinct cache-line requests. The metric is cache lines per warp memory instruction.
+
+The host code and the kernel are written in C and compiled together into one RV32IM ELF file.
 
 ### Components
 
 | Component | Responsibility |
 | --- | --- |
-| `FlatMemory`, `Cache`, `Dram`, `MemorySystem` | Hold program data; model L1, shared L2, and DRAM timing. |
-| `ElfLoader`, `Decoder`, `Executor` | Load static RV32IM ELF files; decode and execute instructions for both processors. |
-| `CpuCore` | Run host code and handle the doorbell and fence addresses. |
-| `GpuCore`, `Warp`, `Coalescer` | Schedule warps, select active lanes by lowest PC, and combine lane accesses into cache-line requests. |
-| `Simulator`, `Stats`, `EventLog` | Own one run, advance cycles, collect results, and optionally record events for replay. |
-| `SweepRunner` | Expand configurations and run independent simulations on `std::thread` workers. |
-
-The CPU and GPU share one decoder and executor, which keeps the instruction set implementation in one place. Each sweep worker owns its `Simulator`, and results go into fixed output slots, so the thread count cannot change any result.
+| `FlatMemory`, `Cache`, `Dram`, `MemorySystem` | Hold program data; model L1, shared L2, and DRAM timing |
+| `ElfLoader`, `Decoder`, `Executor` | Load RV32IM ELF files; decode and execute instructions for both processors |
+| `CpuCore` | Run host code; handle the doorbell, fence, and exit |
+| `GpuCore`, `Warp`, `Coalescer` | Schedule warps, pick active lanes by lowest program counter, merge lane accesses into cache lines |
+| `Simulator`, `Stats`, `EventLog` | Own one run, advance the clock, collect results, and optionally record events for the replay window |
+| `SweepRunner` | Expand a sweep into configurations and run them on `std::thread` workers |
 
 ### Workloads
 
 | Program | Purpose |
 | --- | --- |
-| `vecadd` | Basic launch and coalesced GPU memory access. |
-| `vecadd_strided` | Same arithmetic with strided, poorly coalesced access. |
-| `branchy` | Half of each warp follows a different branch. |
-| `branchy_aligned` | Same work grouped by warp so no warp diverges. |
-| `matmul` | Small matrix multiplication whose working set exceeds small L2 sizes. |
+| `vecadd` | Coalesced GPU memory access: neighbouring lanes read neighbouring words |
+| `vecadd_strided` | The same additions, but neighbouring lanes are a whole cache line apart |
+| `branchy` | Even and odd lanes take different branches, so every warp splits in half |
+| `branchy_aligned` | The same work, with the branch chosen per warp so no warp diverges |
+| `matmul` | A 64 × 64 matrix multiply whose 48 KB working set exceeds small L2 sizes |
 
-### Measurable results
+## Results
 
-1. **Coalescing:** `vecadd_strided` uses more cache lines per warp memory instruction and more cycles than `vecadd`.
-2. **Divergence:** `branchy` has about 50% divergence efficiency; `branchy_aligned` stays near 100% and finishes in fewer cycles.
-3. **L2 size:** on `matmul`, L2 misses and total cycles fall as L2 size grows until the working set fits.
-4. **Parallel sweep:** a sweep of at least 64 configurations is timed with 1, 2, 4, 8, and 16 workers and plotted as a speedup graph.
-5. **Determinism:** every per-configuration result is identical across all worker counts.
+All results use `configs/default.json`. GPU cycles run from the kernel launch to the completion fence, which isolates the kernel from the CPU's setup and checking loops. Every program checks its own output and passed in every run.
 
-### Results
-
-All numbers come from `configs/default.json` (4 warps of 16 lanes, 8 KB GPU L1, 64 KB L2 with a 10-cycle hit, DRAM 100 cycles at 16 B/cycle). GPU cycles are from launch to the completion fence; they isolate the kernel from the CPU's setup and checking loops, which dominate total cycles.
-
-**1. Coalescing**
+### 1. Coalescing
 
 | | `vecadd` | `vecadd_strided` |
 | --- | --- | --- |
-| Passed | yes | yes |
 | Cache lines per warp memory instruction | 1.00 | 14.58 |
 | GPU L1 hit rate | 30.1% | 6.8% |
 | GPU cycles | 2,522 | 3,299 |
 
-Why: in `vecadd` the 16 lanes of a warp read 16 neighbouring words, which is exactly one 64 B line, so each warp memory instruction is one request. In `vecadd_strided` each lane owns its own 16-element chunk, so neighbouring lanes are a full line apart and one instruction touches 16 different lines (14.58 on average, because the scalar loads of `args` are still one line). Each cache port moves one line per cycle, so those 16 lines queue for 16 port slots, and the extra lines also push useful data out of the 8 KB GPU L1 (6.8% hits instead of 30.1%).
+In `vecadd` a warp's 16 lanes read 16 neighbouring words, exactly one 64 B line per instruction. In `vecadd_strided` each lane owns its own chunk, so one instruction touches 16 lines (14.58 on average, because the loads of the argument structure are still one line). Those lines queue for the cache port and push useful data out of the GPU L1.
 
-**2. Divergence**
+### 2. Divergence
 
 | | `branchy` | `branchy_aligned` |
 | --- | --- | --- |
-| Passed | yes | yes |
 | Divergence efficiency | 50.6% | 100.0% |
 | Warp instructions issued | 6,180 | 3,156 |
 | GPU cycles | 7,268 | 4,323 |
 
-Why: in `branchy` even and odd elements take different loops, and with the grid-stride loop element parity equals lane parity, so every warp splits in half at the branch. The warp runs the left loop with 8 lanes active and then the right loop with the other 8, which halves the useful work per issue (50.6%, slightly above half because the code around the branch still runs on all 16 lanes) and nearly doubles the warp instructions issued. In `branchy_aligned` the branch depends on `i / 16`, which is the same for every lane of a warp, so all 16 lanes take the same side and the same work finishes in about 40% fewer GPU cycles.
+In `branchy` every warp runs one loop with 8 lanes and then the other loop with the other 8, which halves the useful work per issue and nearly doubles the instructions issued. `branchy_aligned` picks the branch by `i / 16`, the same for every lane of a warp, and finishes in about 40% fewer cycles.
 
-**3. L2 size** (`sweeps/matmul_l2.json`, 64 x 64 matmul, 48 KB working set)
+### 3. L2 size
+
+`sweeps/matmul_l2.json`: the 64 × 64 matrix multiply at six L2 sizes.
 
 | L2 size | 4 KB | 8 KB | 16 KB | 32 KB | 64 KB | 128 KB |
 | --- | --- | --- | --- | --- | --- | --- |
 | L2 misses | 17,666 | 17,666 | 6,536 | 1,158 | 770 | 770 |
 | GPU cycles | 519,842 | 519,842 | 251,969 | 130,003 | 125,638 | 125,638 |
-| Total cycles | 665,853 | 665,853 | 397,668 | 269,359 | 245,026 | 245,026 |
 
 ![L2 misses vs L2 size](results/matmul_l2_misses.png)
 
-Why: A, B and C together are 48 KB. While the L2 is smaller than B alone (16 KB), every row of the multiply evicts the B lines the next row needs, so almost every L1 miss also misses in the L2 and goes to DRAM. As the L2 grows, more of the working set stays resident, and from 64 KB everything fits, so doubling again to 128 KB changes nothing. The 770 misses left at that point are cold misses: the first touch of each line, which no cache size can avoid.
+While the L2 is smaller than matrix B alone (16 KB), each row of the multiply evicts the lines the next row needs. From 64 KB the whole 48 KB fits, so 128 KB changes nothing. The 770 misses that remain are the first touch of each line.
 
-**4. Parallel sweep** (`sweeps/speedup.json`: 64 matmul configurations, 4 L2 sizes x 4 DRAM latencies x 4 DRAM bandwidths, all with distinct results)
+### 4. Parallel speedup
 
-| Workers | 1 | 2 | 4 | 8 | 16 |
+`sweeps/speedup.json`: 64 matmul configurations (4 L2 sizes × 4 DRAM latencies × 4 DRAM bandwidths).
+
+| Threads | 1 | 2 | 4 | 8 | 16 |
 | --- | --- | --- | --- | --- | --- |
 | Seconds | 3.140 | 1.641 | 0.870 | 0.562 | 0.447 |
 | Speedup | 1.00 | 1.91 | 3.61 | 5.59 | 7.02 |
 
 ![Sweep speedup](results/speedup.png)
 
-Why: each configuration is an independent simulation with its own `Simulator`, so the workers share no state and need no locks, and the speedup is close to ideal up to 4 workers. It bends after that because 64 configurations split into only about 4 per worker at 16 workers, so the slowest configuration in each worker's share sets the finish time, and the fixed costs of starting threads and loading the ELF file for every run become a larger fraction of a 0.45 s run.
+Each configuration is an independent simulation, so the speedup is close to ideal up to 4 threads. With 16 threads each thread gets only about 4 configurations, so the slowest one sets the finish time and thread start-up starts to matter. Timings vary slightly between runs; every other number here is exact.
 
-**5. Determinism.** `socsim bench` compared every CSV row at 1, 2, 4, 8, and 16 workers and found no difference. `tests/test_determinism.cpp` repeats the check for `sweeps/vecadd.json` and `sweeps/matmul_l2.json` on every build.
+### 5. Determinism
 
-Why: the thread count only changes which worker runs a configuration and when, never what it computes. Each worker builds its own `Simulator`, which has no shared or global state, and writes only `results[i]` for the index `i` it claimed from the atomic counter, so the output order is the point order rather than the finishing order. Floating-point columns are always printed with exactly 4 decimals, so identical results always produce identical CSV text.
+`socsim bench` compares every result at 1, 2, 4, 8, and 16 threads and stops with an error if any differs; it found none, and `tests/test_determinism.cpp` repeats the check on every build. Each worker thread claims the next configuration from a `std::atomic` counter, runs its own `Simulator`, and writes only that configuration's result slot, so the thread count changes which thread runs a configuration, never what it computes.
 
-### Limitations
+## Replay window
 
-- The number of warps is chosen by each program (`#define WARPS 4`), not by `gpu.num_warps` in the configuration, so sweeping that key has no effect on the example programs.
-- Caches track tags only and every write allocates; there is no write-back traffic or coherence.
-- Each cache and the DRAM bus serve one request at a time in arrival order. There are no MSHRs, banks, or request scheduling.
-- `branchy_aligned` assumes 16 lanes per warp (`WARP_SIZE` in its source must match `gpu.warp_size`).
+`socsim-gui` runs a program with event recording on, then replays the run: a timeline of the CPU setup, GPU kernel, and CPU check; each warp's active lanes at the cursor; cache hits and misses over time; and the run's statistics. Recording never changes a result (`tests/test_replay.cpp` checks this).
 
-### Must-have checklist
+![Replay window on branchy, one third into the kernel](docs/replay_window.png)
 
-- [x] CMake targets for the simulator library and the `socsim` executable.
-- [x] Configuration, memory request, statistics, and event types.
-- [x] Flat memory, caches, DRAM, memory routing, and configuration parsing.
-- [x] ELF loading and the shared RV32IM decoder and executor.
-- [x] CPU core with the doorbell and fence addresses.
-- [x] GPU core with lane CSRs, lowest-PC divergence, and the coalescer.
-- [x] The five example sources and precompiled ELF binaries.
-- [x] Instruction, cache, coalescer, end-to-end, and determinism checks.
-- [x] Parallel sweep runner, CSV output, and plotting script.
-- [x] The five measurable results and build instructions.
-- [x] Demo video.
-
-## Should-have: desktop replay window
-
-`socsim-gui` is a desktop window built with GLFW, OpenGL, Dear ImGui, and ImPlot. It reuses the dependency approach from my ECE 6122 Lab 3 build: search the active conda environment first, fetch missing libraries with CMake FetchContent, and load OpenGL functions through GLFW instead of linking libGL on Linux.
+In the screenshot every warp of `branchy` is running only its even lanes: the divergence result as it happens.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSOCSIM_BUILD_GUI=ON
 cmake --build build -j
-
-./build/gui/socsim-gui                                       # pick a program and chip in the window
-./build/gui/socsim-gui --program programs/bin/branchy.elf    # run one straight away
+./build/gui/socsim-gui                                      # pick a program and chip in the window
+./build/gui/socsim-gui --program programs/bin/branchy.elf   # run one straight away
 ./build/gui/socsim-gui --program programs/bin/branchy.elf --cursor 15105 --screenshot shot.ppm
 ```
 
-The window runs the program through the same simulator library with event recording turned on, then replays the run. Recording never changes a result (`tests/test_replay.cpp` checks this).
+`--screenshot` draws a few frames, saves one as a PPM image, and exits. The window uses GLFW, Dear ImGui, and ImPlot, and loads OpenGL through GLFW instead of linking libGL, the same approach as my ECE 6122 Lab 3 build. It runs locally under WSLg (software rendering is enough).
 
-![Replay window on branchy, one third into the kernel](docs/replay_window.png)
+## CUDA trend check
 
-| Panel | Shows |
-| --- | --- |
-| Config | Program picker; GPU L1 size, L2 size, warp size, DRAM latency and bandwidth; Run; jump, step, play, speed, and a cursor slider |
-| Timeline | CPU setup, GPU kernel, and CPU check as one bar, with the cursor |
-| Warp lanes | For each warp, its latest instruction at the cursor: one box per lane, filled if the lane was active |
-| Cache | Hits and misses of each cache up to the cursor, and each cache's cumulative hit rate over the run |
-| Stats | PASS/FAIL, total and GPU cycles, divergence efficiency, lines per memory instruction, hit rates, DRAM traffic |
-
-The screenshot above is `branchy`: every warp is running only its even lanes, which is the divergence result as it happens.
-
-The simulator records these events when recording is on (`EventLog`): `warp_issue` with the active-lane mask, `cache_access` for every L1 and L2 lookup, `dram_access`, the kernel launch (`cpu_phase`), and `kernel_done`. `gui/replay.cpp` sorts them per warp and per cache, so each panel can answer "what was happening at cycle X" with a binary search.
-
-The window is a separate CMake target behind `-DSOCSIM_BUILD_GUI=ON`, so the CLI and sweeps still build and run on machines without a display. It runs locally under WSLg (software rendering is enough), and on PACE-ICE from a terminal opened inside an OnDemand Interactive Desktop session (a separate browser VS Code terminal does not share that display). `--screenshot` draws a few frames, saves one as a PPM image, and exits.
-
-- [x] `socsim-gui` target with GLFW, OpenGL, Dear ImGui, and ImPlot.
-- [x] Configuration and program panels that start a run.
-- [x] Timeline, warp-lane, cache, and statistics panels driven by the event log.
-- [x] Step, play, and speed controls.
-- [x] Window verified locally under WSLg.
-- [ ] Window verified on a PACE-ICE OnDemand Interactive Desktop.
-
-## Should-have: CUDA trend check
-
-To check that SoCSim's trends are realistic, the four GPU comparison workloads are also written as CUDA kernels and run on real NVIDIA GPUs in two places: a local RTX 3080 Ti Laptop GPU (compute capability 8.6, CUDA 12.9 under WSL2) and a PACE-ICE GPU node. The report lists the GPU model, driver, and CUDA version for each machine, and the trends must hold on both. The comparison is about direction, not cycle counts: the strided kernel should be slower than the coalesced one, and the divergent kernel slower than the aligned one.
-
-| CUDA kernel | Matches SoCSim workload |
-| --- | --- |
-| `vecadd` | `vecadd` |
-| `vecadd_strided` | `vecadd_strided` |
-| `branchy` | `branchy` |
-| `branchy_aligned` | `branchy_aligned` |
-
-Each kernel runs one thread per element on 16M-element arrays (64 MB each, far bigger than the GPU's L2), and its output is checked against a CPU reference. Timing uses `cudaEvent`: after a warm-up, each kernel is timed over 50 launches, 5 times, with the four kernels interleaved so they all see the same mix of GPU clock speeds; the fastest trial is kept. A laptop GPU's clock drifts with temperature, and without interleaving the kernel timed right after `branchy` was always measured on a hotter, slower GPU. One CSV is written per machine (`results/cuda_trends_local.csv` and `results/cuda_trends_pace.csv`), and `socsim-cuda` exits with an error if any kernel's output is wrong.
+`socsim-cuda` runs the four GPU comparison workloads as CUDA kernels on a real NVIDIA GPU, to check that SoCSim's trends point the same way. Each kernel runs one thread per element on 16M-element arrays (64 MB each, far larger than the GPU's L2), and its output is checked against a CPU reference. Timing uses `cudaEvent`: after a warm-up, 5 trials of 50 launches with the four kernels interleaved, so a laptop GPU's clock drift affects them all equally; the fastest trial is kept.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSOCSIM_BUILD_CUDA=ON
 cmake --build build -j
-./build/cuda/socsim-cuda --out results/cuda_trends_local.csv   # or cuda_trends_pace.csv on PACE-ICE
+./build/cuda/socsim-cuda --out results/cuda_trends_local.csv
 ```
 
-`socsim-cuda` is a separate target behind `-DSOCSIM_BUILD_CUDA=ON`, so the simulator, sweeps, and window build without a GPU or the CUDA Toolkit. It never links into or changes the simulator library.
+Local GPU: NVIDIA GeForce RTX 3080 Ti Laptop GPU (sm_86), CUDA 12.9 under WSL2.
 
-### CUDA results
-
-Local GPU: NVIDIA GeForce RTX 3080 Ti Laptop GPU (sm_86), CUDA runtime 12.9, driver 13.0 (WSL2).
-
-| Kernel | ms per launch | Correct |
+| Comparison | SoCSim (GPU cycles) | RTX 3080 Ti (time) |
 | --- | --- | --- |
-| `vecadd` | 0.479 | yes |
-| `vecadd_strided` | 5.339 | yes |
-| `branchy` | 1.416 | yes |
-| `branchy_aligned` | 0.842 | yes |
+| strided vs coalesced | 1.31x slower (3,299 vs 2,522) | 11.15x slower (5.339 vs 0.479 ms) |
+| divergent vs aligned | 1.68x slower (7,268 vs 4,323) | 1.68x slower (1.416 vs 0.842 ms) |
 
-| Comparison | SoCSim (GPU cycles) | RTX 3080 Ti (time) | Same direction |
-| --- | --- | --- | --- |
-| strided vs coalesced | 1.31x slower (3,299 vs 2,522) | 11.15x slower | yes |
-| divergent vs aligned | 1.68x slower (7,268 vs 4,323) | 1.68x slower | yes |
+Both trends hold on real hardware. Divergence matches closely, because both run the same two loops one after the other. Coalescing costs far more on the real GPU: its large arrays stream from DRAM, while SoCSim's small vectors mostly fit in its caches.
 
-Both trends hold on real hardware. The divergence slowdown matches SoCSim closely, because both run the same two equal-length loops one after the other. The coalescing slowdown is much larger on the real GPU: its 16M-element arrays stream from DRAM, where every strided warp access moves 32 separate lines, while SoCSim's 1024-element vectors mostly fit in its caches, where the extra cost is only the cache port time.
+## Running on PACE-ICE
 
-- [x] `socsim-cuda` target with the four kernels and CPU result checks.
-- [x] Timing harness and CSV output.
-- [x] Run recorded on the local GPU.
-- [ ] Run recorded on a PACE-ICE GPU node.
-- [x] Side-by-side table of CUDA and SoCSim trends.
+Two things are left to check on PACE-ICE: the replay window in an OnDemand desktop, and the CUDA run on a PACE GPU. The scripts in `scripts/pace/` do every step; run them from the repository root.
 
-## Stretch goals
+```sh
+# once, in any PACE-ICE terminal
+git clone https://github.com/yuexin-z11/cpu_gpu_simulator.git
+cd cpu_gpu_simulator
+bash scripts/pace/setup.sh             # creates the "socsim" conda environment
 
-These start only after the must-have results are recorded, roughly in this order:
+# CUDA: a batch job on a GPU node; writes results/cuda_trends_pace.csv
+sbatch scripts/pace/cuda.sbatch        # or: sbatch --gres=gpu:V100:1 scripts/pace/cuda.sbatch
+squeue -u $USER                        # wait until the job is gone, then:
+cat socsim-cuda-*.out                  # the GPU, the kernel times, and the CSV
 
-1. Multi-entry command queue and several kernel launches per program.
+# replay window: from a terminal INSIDE an OnDemand Interactive Desktop
+# (https://ondemand-ice.pace.gatech.edu -> Interactive Apps -> Interactive Desktop)
+bash scripts/pace/gui.sh               # builds, saves replay_pace.ppm, then opens the window
+```
+
+| Script | Does |
+| --- | --- |
+| `setup.sh` | Loads PACE's conda module and creates the `socsim` environment (CMake, GCC, GLFW, matplotlib); safe to run again |
+| `cuda.sbatch` | Slurm job: one GPU for 30 minutes; loads the CUDA module, builds on the GPU node so the code targets that GPU, runs `socsim-cuda`, and logs to `socsim-cuda-<job id>.out` |
+| `gui.sh` | Checks that the terminal can see the desktop's display, builds the window, saves a screenshot, then opens it |
+
+Module and GPU names change between semesters: if a `module load` fails, run `module avail` and set the right name. A different conda environment can be used with `SOCSIM_ENV=<name>`.
+
+## Limitations
+
+- Each example program chooses its own warp count (`#define WARPS 4`), so the `gpu.num_warps` configuration key has no effect on them, and `branchy_aligned` assumes 16 lanes per warp.
+- Caches model timing only; every write allocates, and there is no write-back traffic or coherence.
+- Each cache and the DRAM bus serve one request at a time in arrival order; there are no MSHRs, banks, or request scheduling.
+
+## Future work
+
+1. A multi-entry command queue and several kernel launches per program.
 2. Banked DRAM with request scheduling, and MSHRs for overlapping misses.
-3. Pipelined CPU with hazards and branch prediction.
+3. A pipelined CPU with hazards and branch prediction.
 4. GPU shared memory, barriers, atomics, and multiple GPU cores.
-5. CPI and warp-stall breakdown, and an advisor that flags poor coalescing, divergence, and memory stalls.
-6. Extend the CUDA trend check with `matmul` and Nsight Compute profiling, comparing memory sectors per request and branch efficiency with SoCSim's coalescing and divergence metrics.
-7. Local web interface or a WebAssembly build of the library.
+5. CPI and warp-stall breakdowns, and an advisor that flags poor coalescing, divergence, and memory stalls.
+6. `matmul` in the CUDA check, and Nsight Compute profiling next to SoCSim's coalescing and divergence metrics.
+7. A local web interface or a WebAssembly build of the library.
+
+## Third-party libraries
+
+| Library or tool | Used for | Link |
+| --- | --- | --- |
+| nlohmann/json 3.11.3 | configuration and sweep files (downloaded by CMake if not installed) | https://github.com/nlohmann/json |
+| GLFW, Dear ImGui, ImPlot | the replay window (`-DSOCSIM_BUILD_GUI=ON`) | https://www.glfw.org, https://github.com/ocornut/imgui, https://github.com/epezent/implot |
+| CUDA Toolkit | the CUDA trend check (`-DSOCSIM_BUILD_CUDA=ON`) | https://developer.nvidia.com/cuda-toolkit |
+| matplotlib | the plots in `results/` | https://matplotlib.org |
+| RISC-V GNU toolchain | optional: rebuilding the example programs | https://github.com/riscv-collab/riscv-gnu-toolchain |
+
+All are used unmodified under their licenses.
 
 ## Originality
 
-SoCSim is new work written for this course. It is not based on an assignment or simulator from another course, and it does not copy code from existing simulators. Published tools such as Spike (RISC-V ISA simulator), GPGPU-Sim, and Vortex (a RISC-V GPGPU) are background reading only. Their ideas will be cited in the report where they influenced a design choice. The only reused material is the build approach from my own ECE 6122 Lab 3 for the optional window. The CUDA kernels are written new for this comparison. Third-party libraries (GLFW, Dear ImGui, ImPlot, nlohmann/json) are used unmodified under their licenses.
+SoCSim is new work written for ECE 6122. It is not based on an assignment or simulator from another course, and it does not copy code from existing simulators. Spike (a RISC-V ISA simulator), GPGPU-Sim, and Vortex (a RISC-V GPGPU) were background reading only. The window's build approach comes from my own ECE 6122 Lab 3.
 
 ## Repository layout
 
 ```text
-cpu_gpu_simulator/
-├── CMakeLists.txt         # Library, CLI, tests; GUI and CUDA options
-├── README.md              # Plan, scope tiers, and current status
-├── app/main.cpp           # CLI entry point: run, sweep, bench
-├── configs/default.json   # Default chip configuration
-├── cuda/                  # Should-have CUDA trend check (trends.cu)
-├── docs/                  # Design notes, report, and demo materials
-├── gui/                   # Should-have replay window (main, replay, panels)
-├── include/socsim/        # Public headers, one per component
-├── phase2/                # Stretch: local server and web interface
-│   ├── server/
-│   └── web/
-├── programs/
-│   ├── Makefile           # Rebuilds bin/*.elf with a RISC-V GCC
-│   ├── src/               # Five workloads; common/ has crt0, linker script, socsim.h
-│   └── bin/               # Precompiled RV32IM ELF files for the five workloads
-├── results/               # Reports, CSV files, and plots
-├── src/                   # Component implementations
-├── sweeps/                # Experiment definitions (vecadd, matmul_l2, speedup)
-├── tests/                 # Checks using a small built-in framework (check.hpp)
-└── tools/                 # plot_sweep.py, plot_speedup.py
+├── CMakeLists.txt         # library, CLI, tests; -DSOCSIM_BUILD_GUI and -DSOCSIM_BUILD_CUDA
+├── app/main.cpp           # CLI: run, sweep, bench
+├── include/socsim/        # one header per component
+├── src/                   # component implementations
+├── tests/                 # the 61 checks (built-in framework, check.hpp)
+├── gui/                   # replay window: replay logic, panels, main
+├── cuda/                  # CUDA trend check (trends.cu)
+├── programs/              # the five workloads in C (src/), precompiled (bin/), Makefile
+├── configs/default.json   # the chip used for every result
+├── sweeps/                # sweep definitions
+├── results/               # CSV files and plots
+├── tools/                 # plotting scripts
+├── scripts/pace/          # PACE-ICE setup, CUDA batch job, and window scripts
+├── docs/                  # README images
+└── phase2/                # placeholder for a future web interface
 ```
-
-## Tools and dependencies
-
-The core targets Linux, C++17, CMake, and the C++ standard library, plus nlohmann/json for configuration files. Python 3 with matplotlib generates plots. A RISC-V GCC toolchain is needed to build the example ELF files. The window adds GLFW, OpenGL 3.3, Dear ImGui, and ImPlot, and is run on PACE-ICE. The CUDA trend check adds the CUDA Toolkit (12.9 from the `ece4122-6122` environment) and an NVIDIA GPU; locally on WSL2 it uses the Windows NVIDIA driver, with no Linux driver installed inside WSL, and on PACE-ICE it runs on an allocated GPU node.

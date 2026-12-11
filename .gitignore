@@ -13,3 +13,7 @@ Final_Project.zip
 
 # replay window screenshots (--screenshot)
 *.ppm
+
+# PACE-ICE build folders, job logs, and window screenshots
+/build-*/
+socsim-cuda-*.out
