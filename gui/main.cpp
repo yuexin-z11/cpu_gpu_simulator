@@ -68,7 +68,7 @@ std::vector<std::string> find_programs() {
 void usage() {
     std::fprintf(stderr,
                  "usage: socsim-gui [--config <chip.json>] [--program <prog.elf>]\n"
-                 "                  [--cursor <cycle>] [--screenshot <out.ppm>]\n");
+                 "                  [--cursor <cycle>] [--screenshot <out.ppm>] [--intro]\n");
 }
 }  // namespace
 
@@ -78,8 +78,14 @@ int main(int argc, char** argv) {
     std::string config_path = SOCSIM_SOURCE_DIR "/configs/default.json";
     std::string program, screenshot;
     long long start_cursor = -1;
+    // the welcome popup opens at start-up, except for screenshots unless --intro asks for it
+    bool intro = false;
     for (int i = 1; i < argc; ++i) {
-        // every option takes one value
+        if (std::strcmp(argv[i], "--intro") == 0) {
+            intro = true;
+            continue;
+        }
+        // every other option takes one value
         if (i + 1 >= argc) {
             usage();
             return 2;
@@ -124,7 +130,7 @@ int main(int argc, char** argv) {
 #ifdef __APPLE__
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
 #endif
-    GLFWwindow* window = glfwCreateWindow(1280, 800, "SoCSim replay", nullptr, nullptr);
+    GLFWwindow* window = glfwCreateWindow(1440, 900, "SoCSim replay", nullptr, nullptr);
     if (!window) {
         std::fprintf(stderr, "error: could not create an OpenGL 3.3 window\n");
         glfwTerminate();
@@ -145,7 +151,13 @@ int main(int argc, char** argv) {
     ImPlot::CreateContext();
     // keep the layout fixed; do not write imgui.ini next to the program
     ImGui::GetIO().IniFilename = nullptr;
-    ImGui::StyleColorsDark();
+    // larger text and spacing on high-DPI screens
+    float xscale = 1.0f, yscale = 1.0f;
+    glfwGetWindowContentScale(window, &xscale, &yscale);
+    const float scale = std::max(1.0f, xscale);
+    ui.fonts          = gui::load_fonts(scale);
+    gui::apply_theme(scale);
+    ui.show_help = screenshot.empty() || intro;
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init("#version 330");
 
@@ -162,16 +174,17 @@ int main(int argc, char** argv) {
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
         gui::draw_controls(ui, replay);
-        gui::draw_timeline(replay);
-        gui::draw_warp_lanes(replay);
-        gui::draw_cache(replay);
-        gui::draw_stats(replay);
+        gui::draw_timeline(ui, replay);
+        gui::draw_warp_lanes(ui, replay);
+        gui::draw_cache(ui, replay);
+        gui::draw_stats(ui, replay);
+        gui::draw_help(ui);
         ImGui::Render();
 
         int width = 0, height = 0;
         glfwGetFramebufferSize(window, &width, &height);
         gl.viewport(0, 0, width, height);
-        gl.clear_color(0.08f, 0.08f, 0.10f, 1.0f);
+        gl.clear_color(0.07f, 0.08f, 0.11f, 1.0f);
         gl.clear(kColorBufferBit);
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 

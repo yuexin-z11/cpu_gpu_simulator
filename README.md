@@ -130,7 +130,11 @@ Each configuration is an independent simulation, so the speedup is close to idea
 
 ![Replay window on branchy, one third into the kernel](docs/replay_window.png)
 
-In the screenshot every warp of `branchy` is running only its even lanes: the divergence result as it happens.
+In the screenshot every warp of `branchy` is running only its even lanes (mask `0x5555`): the divergence result as it happens. The five panels are fixed in place and fill the window, each warp has its own colour, and rates are coloured green, amber, or red by how good they are.
+
+A welcome page opens at start-up and explains what SoCSim is, what each panel shows, and a few comparisons to try; the **Help** button opens it again.
+
+![Welcome page](docs/replay_welcome.png)
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSOCSIM_BUILD_GUI=ON
@@ -140,7 +144,7 @@ cmake --build build -j
 ./build/gui/socsim-gui --program programs/bin/branchy.elf --cursor 15105 --screenshot shot.ppm
 ```
 
-`--screenshot` draws a few frames, saves one as a PPM image, and exits. The window uses GLFW, Dear ImGui, and ImPlot, and loads OpenGL through GLFW instead of linking libGL, the same approach as my ECE 6122 Lab 3 build. It runs locally under WSLg (software rendering is enough).
+`--screenshot` draws a few frames, saves one as a PPM image, and exits (add `--intro` to include the welcome page). The window uses GLFW, Dear ImGui, and ImPlot, with the Roboto and Cousine fonts that ship with Dear ImGui, and loads OpenGL through GLFW instead of linking libGL, the same approach as my ECE 6122 Lab 3 build. It runs locally under WSLg (software rendering is enough) and in a PACE-ICE OnDemand desktop.
 
 ## CUDA trend check
 
@@ -229,7 +233,7 @@ SoCSim is new work written for ECE 6122. It is not based on an assignment or sim
 ├── include/socsim/        # one header per component
 ├── src/                   # component implementations
 ├── tests/                 # the 61 checks (built-in framework, check.hpp)
-├── gui/                   # replay window: replay logic, panels, main
+├── gui/                   # replay window: replay logic, panels, theme, main
 ├── cuda/                  # CUDA trend check (trends.cu)
 ├── programs/              # the five workloads in C (src/), precompiled (bin/), Makefile
 ├── configs/default.json   # the chip used for every result

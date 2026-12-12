@@ -6,9 +6,9 @@
 #include <bitset>
 #include <cstdint>
 #include <cstdio>
-#include <cstring>
 #include <exception>
 #include <filesystem>
+#include <string>
 
 #include <imgui.h>
 #include <implot.h>
@@ -18,19 +18,29 @@ namespace gui {
 namespace {
 using socsim::Cycle;
 
-// phase colours: setup, kernel, check
-const ImU32 kSetupColor  = IM_COL32(70, 110, 170, 255);
-const ImU32 kKernelColor = IM_COL32(60, 160, 90, 255);
-const ImU32 kCheckColor  = IM_COL32(200, 140, 60, 255);
-const ImVec4 kActiveLane(0.30f, 0.80f, 0.45f, 1.0f);
-
 const char* const kCacheNames[3] = {"CPU L1", "GPU L1", "L2"};
+const ImVec4 kCacheColors[3]     = {color::kAccent, color::kGood, color::kWarn};
 
-unsigned long long ull(std::uint64_t v) {
-    return static_cast<unsigned long long>(v);
+// 69742 -> "69,742"
+std::string grouped(std::uint64_t v) {
+    std::string digits = std::to_string(v);
+    for (int i = static_cast<int>(digits.size()) - 3; i > 0; i -= 3)
+        digits.insert(i, ",");
+    return digits;
 }
 
-// a combo box over power-of-two choices for a uint32 field
+std::string file_name(const std::string& path) {
+    return std::filesystem::path(path).filename().string();
+}
+
+// text in `font` if it was loaded, otherwise in the current font
+void text_in(ImFont* font, const ImVec4& col, const char* text) {
+    if (font) ImGui::PushFont(font);
+    ImGui::TextColored(col, "%s", text);
+    if (font) ImGui::PopFont();
+}
+
+// a combo box over fixed choices for a uint32 field
 void pick_u32(const char* label, std::uint32_t& value, const std::uint32_t* options, int count,
               const char* unit) {
     char preview[32];
@@ -45,9 +55,17 @@ void pick_u32(const char* label, std::uint32_t& value, const std::uint32_t* opti
     }
 }
 
-const char* phase_at(const Phases& p, Cycle c) {
-    if (p.launch == 0 || c < p.launch) return "CPU setup";
-    if (c < p.kernel_done) return "GPU kernel";
+// the phase at cycle `c`, with its colour
+const char* phase_at(const Phases& p, Cycle c, ImVec4& col) {
+    if (p.launch == 0 || c < p.launch) {
+        col = color::kSetup;
+        return "CPU setup";
+    }
+    if (c < p.kernel_done) {
+        col = color::kKernel;
+        return "GPU kernel";
+    }
+    col = color::kCheck;
     return "CPU check";
 }
 
@@ -55,46 +73,43 @@ double rate(const HitMiss& hm) {
     const std::uint64_t total = hm.hits + hm.misses;
     return total == 0 ? 0.0 : 100.0 * static_cast<double>(hm.hits) / static_cast<double>(total);
 }
-}  // namespace
 
-void set_default_layout(const char* panel) {
-    struct Box {
-        const char* name;
-        float x, y, w, h;
-    };
-    static const Box kBoxes[] = {
-        {"Config", 0, 0, 340, 470},     {"Stats", 0, 470, 340, 330},
-        {"Timeline", 340, 0, 940, 150}, {"Warp lanes", 340, 150, 940, 250},
-        {"Cache", 340, 400, 940, 400},
-    };
-    for (const Box& b : kBoxes) {
-        if (std::strcmp(b.name, panel) == 0) {
-            ImGui::SetNextWindowPos(ImVec2(b.x, b.y), ImGuiCond_FirstUseEver);
-            ImGui::SetNextWindowSize(ImVec2(b.w, b.h), ImGuiCond_FirstUseEver);
-        }
-    }
+// one "label   value" row of a two-column table: the label muted, the value in `col` and `mono`
+void stat_row(ImFont* mono, const char* label, const std::string& value, const ImVec4& col) {
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::TextColored(color::kMuted, "%s", label);
+    ImGui::TableNextColumn();
+    text_in(mono, col, value.c_str());
 }
 
+// shown in a panel before any run is loaded
+void waiting() {
+    ImGui::TextColored(color::kMuted, "Pick a program and press Run.");
+}
+}  // namespace
+
 void draw_controls(UiState& ui, Replay& replay) {
-    set_default_layout("Config");
-    ImGui::Begin("Config");
+    place(Panel::config);
+    ImGui::Begin("Config", nullptr, kPanelFlags);
+    // labels sit right of the widgets, so leave room for the longest one
+    ImGui::PushItemWidth(-ImGui::CalcTextSize("DRAM bandwidth").x
+                         - ImGui::GetStyle().ItemSpacing.x);
 
     // program picker, showing file names only
     ImGui::SeparatorText("Program");
     if (!ui.programs.empty()) {
         ui.program_index =
             std::clamp(ui.program_index, 0, static_cast<int>(ui.programs.size()) - 1);
-        const std::string current =
-            std::filesystem::path(ui.programs[ui.program_index]).filename().string();
-        if (ImGui::BeginCombo("program", current.c_str())) {
+        if (ImGui::BeginCombo("program", file_name(ui.programs[ui.program_index]).c_str())) {
             for (int i = 0; i < static_cast<int>(ui.programs.size()); ++i) {
-                const std::string name = std::filesystem::path(ui.programs[i]).filename().string();
-                if (ImGui::Selectable(name.c_str(), i == ui.program_index)) ui.program_index = i;
+                if (ImGui::Selectable(file_name(ui.programs[i]).c_str(), i == ui.program_index))
+                    ui.program_index = i;
             }
             ImGui::EndCombo();
         }
     } else {
-        ImGui::TextDisabled("no programs found");
+        ImGui::TextColored(color::kBad, "no programs found in programs/bin");
     }
 
     // the chip settings the comparisons sweep over
@@ -109,8 +124,12 @@ void draw_controls(UiState& ui, Replay& replay) {
     ImGui::SliderScalar("DRAM latency", ImGuiDataType_U32, &ui.config.dram.latency, &lat_min,
                         &lat_max, "%u cycles");
     pick_u32("DRAM bandwidth", ui.config.dram.bytes_per_cycle, kBandwidths, 5, "B/cycle");
+    ImGui::PopItemWidth();
 
-    if (ImGui::Button("Run", ImVec2(120, 0)) && !ui.programs.empty()) {
+    // Run takes most of the row; Help reopens the welcome popup
+    const float help_w = ImGui::CalcTextSize("Help").x + ImGui::GetStyle().FramePadding.x * 4;
+    const float run_w = ImGui::GetContentRegionAvail().x - help_w - ImGui::GetStyle().ItemSpacing.x;
+    if (ImGui::Button("Run", ImVec2(run_w, 0)) && !ui.programs.empty()) {
         try {
             socsim::validate(ui.config);
             replay.load(ui.config, ui.programs[ui.program_index]);
@@ -119,198 +138,356 @@ void draw_controls(UiState& ui, Replay& replay) {
             ui.error = e.what();
         }
     }
-    if (!ui.error.empty()) ImGui::TextColored(ImVec4(1, 0.4f, 0.4f, 1), "%s", ui.error.c_str());
+    ImGui::SameLine();
+    if (ImGui::Button("Help", ImVec2(help_w, 0))) ui.show_help = true;
+    if (!ui.error.empty()) ImGui::TextColored(color::kBad, "%s", ui.error.c_str());
 
-    // playback: jump, step, play, and a cursor slider over the whole run
+    // playback: jump, step, play, speed, and a cursor slider over the whole run
     ImGui::SeparatorText("Playback");
     if (!replay.loaded()) {
-        ImGui::TextDisabled("press Run to simulate a program");
+        waiting();
         ImGui::End();
         return;
     }
     const Phases& p = replay.phases();
     if (ImGui::Button("|<")) replay.seek(0);
+    ImGui::SetItemTooltip("back to cycle 0");
     ImGui::SameLine();
-    if (ImGui::Button("kernel")) replay.seek(p.launch);
+    if (ImGui::Button("Kernel")) replay.seek(p.launch);
+    ImGui::SetItemTooltip("jump to the GPU kernel launch");
     ImGui::SameLine();
     if (ImGui::Button("+1")) replay.step(1);
     ImGui::SameLine();
     if (ImGui::Button("+100")) replay.step(100);
     ImGui::SameLine();
-    if (ImGui::Button(replay.playing ? "Pause" : "Play")) {
+    if (ImGui::Button(replay.playing ? "Pause" : "Play", ImVec2(-1, 0))) {
         // playing from the end starts over
         if (!replay.playing && replay.cursor() >= p.end) replay.seek(0);
         replay.playing = !replay.playing;
     }
+    ImGui::PushItemWidth(-ImGui::CalcTextSize("DRAM bandwidth").x
+                         - ImGui::GetStyle().ItemSpacing.x);
     ImGui::SliderFloat("speed", &replay.cycles_per_second, 1.0f, 200000.0f, "%.0f cycles/s",
                        ImGuiSliderFlags_Logarithmic);
     std::uint64_t cursor     = replay.cursor();
     const std::uint64_t zero = 0, end = p.end;
     if (ImGui::SliderScalar("cycle", ImGuiDataType_U64, &cursor, &zero, &end)) replay.seek(cursor);
+    ImGui::PopItemWidth();
     ImGui::End();
 }
 
-void draw_timeline(const Replay& replay) {
-    set_default_layout("Timeline");
-    ImGui::Begin("Timeline");
+void draw_timeline(const UiState& ui, const Replay& replay) {
+    place(Panel::timeline);
+    ImGui::Begin("Timeline", nullptr, kPanelFlags);
     if (!replay.loaded()) {
-        ImGui::TextDisabled("no run loaded");
+        waiting();
         ImGui::End();
         return;
     }
     const Phases& p   = replay.phases();
     const Cycle c     = replay.cursor();
     const double span = std::max<double>(1.0, static_cast<double>(p.end));
-    ImGui::Text("cycle %llu / %llu   %s", ull(c), ull(p.end), phase_at(p, c));
 
-    // one bar for the whole run, split into the three phases
+    // where the cursor is, in the colour of its phase
+    ImVec4 phase_col;
+    const char* phase = phase_at(p, c, phase_col);
+    if (ui.fonts.mono) ImGui::PushFont(ui.fonts.mono);
+    ImGui::Text("cycle %s / %s", grouped(c).c_str(), grouped(p.end).c_str());
+    if (ui.fonts.mono) ImGui::PopFont();
+    ImGui::SameLine(0, 20);
+    ImGui::TextColored(phase_col, "%s", phase);
+
+    // one bar for the whole run, split into the three phases, names inside when they fit;
+    // the gap above it leaves room for the cursor marker
+    ImGui::Dummy(ImVec2(0, 10));
     ImDrawList* dl     = ImGui::GetWindowDrawList();
     const ImVec2 o     = ImGui::GetCursorScreenPos();
     const float width  = ImGui::GetContentRegionAvail().x;
-    const float height = 28.0f;
+    const float height = ImGui::GetFrameHeight() * 1.4f;
     const auto x_of    = [&](Cycle at) {
         return o.x + width * static_cast<float>(static_cast<double>(at) / span);
     };
     const Cycle launch = p.launch ? p.launch : p.end;
     const Cycle done   = p.launch ? p.kernel_done : p.end;
-    dl->AddRectFilled(ImVec2(x_of(0), o.y), ImVec2(x_of(launch), o.y + height), kSetupColor);
-    dl->AddRectFilled(ImVec2(x_of(launch), o.y), ImVec2(x_of(done), o.y + height), kKernelColor);
-    dl->AddRectFilled(ImVec2(x_of(done), o.y), ImVec2(x_of(p.end), o.y + height), kCheckColor);
-    // the cursor, a white line slightly taller than the bar
-    dl->AddLine(ImVec2(x_of(c), o.y - 4), ImVec2(x_of(c), o.y + height + 4),
-                IM_COL32(255, 255, 255, 255), 2.0f);
-    ImGui::Dummy(ImVec2(width, height + 6));
+    const auto segment = [&](Cycle from, Cycle to, const ImVec4& col, const char* name) {
+        const ImVec2 a(x_of(from), o.y), b(x_of(to), o.y + height);
+        dl->AddRectFilled(a, b, ImGui::ColorConvertFloat4ToU32(col));
+        const ImVec2 t = ImGui::CalcTextSize(name);
+        if (b.x - a.x > t.x + 8)
+            dl->AddText(ImVec2((a.x + b.x - t.x) / 2, o.y + (height - t.y) / 2),
+                        IM_COL32(255, 255, 255, 235), name);
+    };
+    segment(0, launch, color::kSetup, "CPU setup");
+    segment(launch, done, color::kKernel, "GPU kernel");
+    segment(done, p.end, color::kCheck, "CPU check");
+    // the cursor: a white line with a marker above the bar
+    const float x = x_of(c);
+    dl->AddLine(ImVec2(x, o.y - 6), ImVec2(x, o.y + height + 6), IM_COL32(255, 255, 255, 255),
+                3.0f);
+    dl->AddTriangleFilled(ImVec2(x - 7, o.y - 12), ImVec2(x + 7, o.y - 12), ImVec2(x, o.y - 3),
+                          IM_COL32(255, 255, 255, 255));
+    ImGui::Dummy(ImVec2(width, height + 8));
 
     // legend with each phase's length
-    const auto legend = [](ImU32 color, const char* name, Cycle len) {
-        ImGui::ColorButton(name, ImGui::ColorConvertU32ToFloat4(color),
-                           ImGuiColorEditFlags_NoTooltip, ImVec2(12, 12));
+    const auto legend = [](const ImVec4& col, const char* name, Cycle len) {
+        ImGui::ColorButton(name, col, ImGuiColorEditFlags_NoTooltip,
+                           ImVec2(ImGui::GetTextLineHeight(), ImGui::GetTextLineHeight()));
         ImGui::SameLine();
-        ImGui::Text("%s: %llu cycles", name, ull(len));
-        ImGui::SameLine(0, 24);
+        ImGui::Text("%s", name);
+        ImGui::SameLine();
+        ImGui::TextColored(color::kMuted, "%s cycles", grouped(len).c_str());
+        ImGui::SameLine(0, 30);
     };
-    legend(kSetupColor, "CPU setup", launch);
-    legend(kKernelColor, "GPU kernel", done - launch);
-    legend(kCheckColor, "CPU check", p.end - done);
+    legend(color::kSetup, "CPU setup", launch);
+    legend(color::kKernel, "GPU kernel", done - launch);
+    legend(color::kCheck, "CPU check", p.end - done);
     ImGui::NewLine();
     ImGui::End();
 }
 
-void draw_warp_lanes(const Replay& replay) {
-    set_default_layout("Warp lanes");
-    ImGui::Begin("Warp lanes");
-    if (!replay.loaded() || replay.num_warps() == 0) {
-        ImGui::TextDisabled(replay.loaded() ? "this program never ran a kernel" : "no run loaded");
+void draw_warp_lanes(const UiState& ui, const Replay& replay) {
+    place(Panel::lanes);
+    ImGui::Begin("Warp lanes", nullptr, kPanelFlags);
+    if (!replay.loaded()) {
+        waiting();
+        ImGui::End();
+        return;
+    }
+    if (replay.num_warps() == 0) {
+        ImGui::TextColored(color::kMuted, "This program never launched a GPU kernel.");
         ImGui::End();
         return;
     }
     const std::uint32_t lanes = replay.config().gpu.warp_size;
-    ImGui::TextDisabled("each warp's latest instruction at the cursor; filled = lane active");
+    ImGui::TextColored(color::kMuted,
+                       "Each warp's latest instruction at the cursor: a filled box is a lane "
+                       "that ran it, an empty box a lane that waited.");
 
-    // one row per warp: a box per lane, then how many were active
-    ImDrawList* dl   = ImGui::GetWindowDrawList();
-    const float box  = 16.0f;
-    const float pad  = 3.0f;
-    const ImU32 idle = IM_COL32(110, 110, 110, 255);
+    // one row per warp in its own colour: a box per lane, then the mask and how many ran
+    ImDrawList* dl    = ImGui::GetWindowDrawList();
+    const float box   = ImGui::GetFrameHeight() * 0.9f;
+    const float pad   = box * 0.22f;
+    const float label = ImGui::CalcTextSize("W00").x + 10;
     for (std::uint32_t w = 0; w < replay.num_warps(); ++w) {
+        const ImVec4 col         = color::for_warp(w);
         const std::uint32_t mask = replay.lane_mask(w);
-        ImGui::Text("W%u", w);
-        ImGui::SameLine(40);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(col, "W%u", w);
+        ImGui::SameLine(label);
         const ImVec2 o = ImGui::GetCursorScreenPos();
         for (std::uint32_t lane = 0; lane < lanes; ++lane) {
-            const ImVec2 a(o.x + lane * (box + pad), o.y);
+            const ImVec2 a(o.x + lane * (box + pad), o.y + (ImGui::GetFrameHeight() - box) / 2);
             const ImVec2 b(a.x + box, a.y + box);
             if (mask & (1u << lane)) {
-                dl->AddRectFilled(a, b, ImGui::ColorConvertFloat4ToU32(kActiveLane), 2.0f);
+                dl->AddRectFilled(a, b, ImGui::ColorConvertFloat4ToU32(col), 3.0f);
             } else {
-                dl->AddRect(a, b, idle, 2.0f);
+                dl->AddRect(a, b, IM_COL32(90, 98, 115, 255), 3.0f, 0, 1.5f);
             }
         }
-        ImGui::Dummy(ImVec2(lanes * (box + pad), box));
-        ImGui::SameLine();
-        const auto active = static_cast<int>(std::bitset<32>(mask).count());
+        ImGui::Dummy(ImVec2(lanes * (box + pad), ImGui::GetFrameHeight()));
+        ImGui::SameLine(0, 16);
+        const auto active = static_cast<unsigned>(std::bitset<32>(mask).count());
         if (replay.last_issue(w) == 0 && mask == 0) {
-            ImGui::TextDisabled("not issued yet");
+            ImGui::TextColored(color::kMuted, "not issued yet");
         } else {
-            ImGui::Text("%2d / %u lanes  (issued at cycle %llu)", active, lanes,
-                        ull(replay.last_issue(w)));
+            char hex[16];
+            std::snprintf(hex, sizeof(hex), "0x%04X", mask);
+            text_in(ui.fonts.mono, col, hex);
+            ImGui::SameLine();
+            ImGui::Text("%2u / %u lanes", active, lanes);
+            ImGui::SameLine();
+            ImGui::TextColored(color::kMuted, "at cycle %s", grouped(replay.last_issue(w)).c_str());
         }
     }
     ImGui::End();
 }
 
-void draw_cache(const Replay& replay) {
-    set_default_layout("Cache");
-    ImGui::Begin("Cache");
+void draw_cache(const UiState& ui, const Replay& replay) {
+    place(Panel::cache);
+    ImGui::Begin("Cache", nullptr, kPanelFlags);
     if (!replay.loaded()) {
-        ImGui::TextDisabled("no run loaded");
+        waiting();
         ImGui::End();
         return;
     }
 
     // hits and misses from the start of the run up to the cursor
-    if (ImGui::BeginTable("counts", 4, ImGuiTableFlags_Borders | ImGuiTableFlags_SizingFixedFit)) {
+    ImGui::TextColored(color::kMuted, "Lookups from cycle 0 up to the cursor");
+    if (ImGui::BeginTable(
+            "counts", 4,
+            ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchSame)) {
         ImGui::TableSetupColumn("cache");
         ImGui::TableSetupColumn("hits");
         ImGui::TableSetupColumn("misses");
         ImGui::TableSetupColumn("hit rate");
         ImGui::TableHeadersRow();
+        if (ui.fonts.mono) ImGui::PushFont(ui.fonts.mono);
         for (std::uint32_t id = 0; id < 3; ++id) {
-            const HitMiss hm = replay.cache_counts(id);
+            const HitMiss hm   = replay.cache_counts(id);
+            const bool touched = hm.hits + hm.misses > 0;
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
-            ImGui::TextUnformatted(kCacheNames[id]);
+            ImGui::TextColored(kCacheColors[id], "%s", kCacheNames[id]);
             ImGui::TableNextColumn();
-            ImGui::Text("%llu", ull(hm.hits));
+            ImGui::Text("%s", grouped(hm.hits).c_str());
             ImGui::TableNextColumn();
-            ImGui::Text("%llu", ull(hm.misses));
+            ImGui::Text("%s", grouped(hm.misses).c_str());
             ImGui::TableNextColumn();
-            ImGui::Text("%.1f%%", rate(hm));
+            if (touched) {
+                ImGui::TextColored(color::for_rate(rate(hm)), "%.1f%%", rate(hm));
+            } else {
+                ImGui::TextColored(color::kMuted, "-");
+            }
         }
+        if (ui.fonts.mono) ImGui::PopFont();
         ImGui::EndTable();
     }
 
     // cumulative hit rate across the whole run, with the cursor marked
     const HitRateSeries& s = replay.hit_rates();
-    if (ImPlot::BeginPlot("cumulative hit rate", ImVec2(-1, -1))) {
+    if (ImPlot::BeginPlot("Cumulative hit rate over the run", ImVec2(-1, -1))) {
         ImPlot::SetupAxes("cycle", "hit rate", ImPlotAxisFlags_AutoFit, 0);
         ImPlot::SetupAxisLimits(ImAxis_Y1, 0.0, 1.05, ImPlotCond_Always);
+        ImPlot::SetupLegend(ImPlotLocation_SouthEast);
         const int n = static_cast<int>(s.cycle.size());
-        for (std::uint32_t id = 0; id < 3; ++id)
+        for (std::uint32_t id = 0; id < 3; ++id) {
+            ImPlot::SetNextLineStyle(kCacheColors[id], 2.5f);
             ImPlot::PlotLine(kCacheNames[id], s.cycle.data(), s.rate[id].data(), n);
+        }
         const double cursor = static_cast<double>(replay.cursor());
+        ImPlot::SetNextLineStyle(ImVec4(1, 1, 1, 0.85f), 2.0f);
         ImPlot::PlotInfLines("cursor", &cursor, 1);
         ImPlot::EndPlot();
     }
     ImGui::End();
 }
 
-void draw_stats(const Replay& replay) {
-    set_default_layout("Stats");
-    ImGui::Begin("Stats");
+void draw_stats(const UiState& ui, const Replay& replay) {
+    place(Panel::stats);
+    ImGui::Begin("Stats", nullptr, kPanelFlags);
     if (!replay.loaded()) {
-        ImGui::TextDisabled("no run loaded");
+        waiting();
         ImGui::End();
         return;
     }
     const socsim::RunResult& r = replay.result();
     const std::uint32_t lanes  = replay.config().gpu.warp_size;
-    ImGui::TextUnformatted(std::filesystem::path(replay.program()).filename().string().c_str());
-    ImGui::TextColored(r.passed ? ImVec4(0.4f, 0.9f, 0.5f, 1) : ImVec4(1, 0.4f, 0.4f, 1),
-                       "%s  (%s)", r.passed ? "PASS" : "FAIL", r.exit_reason.c_str());
-    ImGui::SeparatorText("whole run");
-    ImGui::Text("total cycles      %llu", ull(r.total_cycles));
-    ImGui::Text("GPU cycles        %llu", ull(r.gpu.cycles));
-    ImGui::Text("CPU instructions  %llu", ull(r.cpu.instructions));
-    ImGui::Text("warp instructions %llu", ull(r.gpu.warp_instructions));
-    ImGui::SeparatorText("SIMT");
-    ImGui::Text("divergence efficiency  %.1f%%", 100.0 * r.gpu.divergence_efficiency(lanes));
-    ImGui::Text("lines per memory instr %.2f", r.gpu.lines_per_mem_instruction());
-    ImGui::SeparatorText("memory");
-    ImGui::Text("CPU L1 %.1f%%  GPU L1 %.1f%%  L2 %.1f%%", 100.0 * r.cpu_l1.hit_rate(),
-                100.0 * r.gpu_l1.hit_rate(), 100.0 * r.l2.hit_rate());
-    ImGui::Text("DRAM   %llu requests, %llu bytes", ull(r.dram.requests), ull(r.dram.bytes));
+
+    // program name and the result of its own output check
+    text_in(ui.fonts.heading, ImGui::GetStyle().Colors[ImGuiCol_Text],
+            file_name(replay.program()).c_str());
+    ImGui::SameLine(0, 14);
+    ImGui::TextColored(r.passed ? color::kGood : color::kBad, "%s", r.passed ? "PASS" : "FAIL");
+    ImGui::SameLine();
+    ImGui::TextColored(color::kMuted, "(%s)", r.exit_reason.c_str());
+
+    const auto pct = [](double v) {
+        char b[16];
+        std::snprintf(b, sizeof(b), "%.1f%%", v);
+        return std::string(b);
+    };
+    const double div   = 100.0 * r.gpu.divergence_efficiency(lanes);
+    const double lines = r.gpu.lines_per_mem_instruction();
+    char lines_text[16];
+    std::snprintf(lines_text, sizeof(lines_text), "%.2f", lines);
+
+    if (ImGui::BeginTable("stats", 2, ImGuiTableFlags_SizingStretchProp)) {
+        ImGui::TableSetupColumn("label", ImGuiTableColumnFlags_WidthStretch, 1.4f);
+        ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        ImFont* mono      = ui.fonts.mono;
+        const ImVec4 text = ImGui::GetStyle().Colors[ImGuiCol_Text];
+        stat_row(mono, "total cycles", grouped(r.total_cycles), text);
+        stat_row(mono, "GPU cycles", grouped(r.gpu.cycles), color::kKernel);
+        stat_row(mono, "CPU instructions", grouped(r.cpu.instructions), text);
+        stat_row(mono, "warp instructions", grouped(r.gpu.warp_instructions), text);
+        // 100% = every lane of every issue did work
+        stat_row(mono, "divergence efficiency", pct(div), color::for_rate(div));
+        // 1.00 = perfectly coalesced
+        stat_row(mono, "lines per memory instr", lines_text,
+                 lines <= 1.5 ? color::kGood : (lines <= 4.0 ? color::kWarn : color::kBad));
+        stat_row(mono, "CPU L1 hit rate", pct(100.0 * r.cpu_l1.hit_rate()),
+                 color::for_rate(100.0 * r.cpu_l1.hit_rate()));
+        stat_row(mono, "GPU L1 hit rate", pct(100.0 * r.gpu_l1.hit_rate()),
+                 color::for_rate(100.0 * r.gpu_l1.hit_rate()));
+        stat_row(mono, "L2 hit rate", pct(100.0 * r.l2.hit_rate()),
+                 color::for_rate(100.0 * r.l2.hit_rate()));
+        stat_row(mono, "DRAM requests", grouped(r.dram.requests), text);
+        ImGui::EndTable();
+    }
     ImGui::End();
+}
+
+void draw_help(UiState& ui) {
+    const char* const kTitle = "Welcome to SoCSim";
+    if (ui.show_help) {
+        ImGui::OpenPopup(kTitle);
+        ui.show_help = false;
+    }
+    // centred, about two thirds of the window wide
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(vp->WorkSize.x * 0.62f, 0), ImGuiCond_Appearing);
+    if (!ImGui::BeginPopupModal(kTitle, nullptr,
+                                ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove
+                                    | ImGuiWindowFlags_NoSavedSettings
+                                    | ImGuiWindowFlags_AlwaysAutoResize)) {
+        return;
+    }
+    const auto para = [](const char* text) {
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextUnformatted(text);
+        ImGui::PopTextWrapPos();
+    };
+    const auto item = [](const ImVec4& col, const char* name, const char* text) {
+        ImGui::Bullet();
+        ImGui::TextColored(col, "%s", name);
+        ImGui::SameLine();
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextUnformatted(text);
+        ImGui::PopTextWrapPos();
+    };
+
+    text_in(ui.fonts.heading, color::kAccent, "SoCSim replay");
+    para(
+        "SoCSim simulates a small chip: a RISC-V CPU and a GPU that share caches and memory. "
+        "The CPU prepares data and launches a kernel on the GPU, which runs it in warps of "
+        "lanes. This window runs one program with every event recorded, then lets you move "
+        "through the run cycle by cycle.");
+
+    ImGui::SeparatorText("The panels");
+    item(color::kAccent, "Config",
+         "pick a program and the chip's cache and memory sizes, then Run.");
+    item(color::kSetup, "Timeline", "the run's three phases; the white marker is the cursor.");
+    item(color::kKernel, "Warp lanes",
+         "for each warp, which lanes ran its latest instruction; a half-filled row is "
+         "divergence.");
+    item(color::kWarn, "Cache", "hits and misses up to the cursor, and hit rate over the run.");
+    item(color::kMuted, "Stats", "totals for the whole run, coloured green, amber, or red.");
+
+    ImGui::SeparatorText("Try this");
+    item(color::kGood, "1.",
+         "Run branchy.elf, press Kernel, then Play: every warp runs only "
+         "half its lanes at a time.");
+    item(color::kGood, "2.",
+         "Run branchy_aligned.elf: the same work with every lane busy, "
+         "and fewer GPU cycles.");
+    item(color::kGood, "3.",
+         "Compare vecadd.elf with vecadd_strided.elf in Stats: cache lines "
+         "per memory instruction go from 1.00 to about 14.6.");
+    item(color::kGood, "4.",
+         "Shrink the L2 to 4096 B and rerun matmul.elf: watch its L2 hit "
+         "rate fall.");
+
+    ImGui::SeparatorText("Controls");
+    para(
+        "|< and Kernel jump to the start and to the launch, +1 and +100 step, Play runs at "
+        "the speed slider's rate, and the cycle slider moves anywhere. Help reopens this "
+        "page.");
+
+    ImGui::Spacing();
+    if (ImGui::Button("Start exploring", ImVec2(-1, ImGui::GetFrameHeight() * 1.3f)))
+        ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
 }
 
 }  // namespace gui

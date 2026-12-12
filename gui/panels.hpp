@@ -7,6 +7,7 @@
 
 #include "replay.hpp"
 #include "socsim/config.hpp"
+#include "theme.hpp"
 
 namespace gui {
 
@@ -18,20 +19,22 @@ struct UiState {
     int program_index = 0;
     // last load or validation error, shown in red
     std::string error;
+    // set to open the welcome / how-to popup on the next frame
+    bool show_help = false;
+    Fonts fonts;
 };
 
-// places every panel in a fixed layout on first use (window is 1280 x 800)
-void set_default_layout(const char* panel);
-
-// program, chip settings, run, and playback
+// program, chip settings, run, playback, and the Help button
 void draw_controls(UiState& ui, Replay& replay);
 // CPU setup / GPU kernel / CPU check bar with the cursor
-void draw_timeline(const Replay& replay);
+void draw_timeline(const UiState& ui, const Replay& replay);
 // active lanes per warp at the cursor
-void draw_warp_lanes(const Replay& replay);
+void draw_warp_lanes(const UiState& ui, const Replay& replay);
 // cumulative hit rate per cache over the run, and counts up to the cursor
-void draw_cache(const Replay& replay);
+void draw_cache(const UiState& ui, const Replay& replay);
 // PASS, cycles, divergence, coalescing, hit rates
-void draw_stats(const Replay& replay);
+void draw_stats(const UiState& ui, const Replay& replay);
+// the welcome / how-to popup, opened at start-up and by the Help button
+void draw_help(UiState& ui);
 
 }  // namespace gui
