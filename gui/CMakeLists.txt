@@ -84,8 +84,11 @@ endif()
 add_executable(socsim-gui
   main.cpp
   replay.cpp
-  panels.cpp)
+  panels.cpp
+  theme.cpp)
 target_include_directories(socsim-gui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(socsim-gui PRIVATE socsim_core socsim_imgui)
-target_compile_definitions(socsim-gui PRIVATE SOCSIM_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+# Roboto and Cousine ship with Dear ImGui; the window loads them from here
+target_compile_definitions(socsim-gui PRIVATE SOCSIM_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+  SOCSIM_FONT_DIR="${imgui_SOURCE_DIR}/misc/fonts")
 socsim_warnings(socsim-gui)
