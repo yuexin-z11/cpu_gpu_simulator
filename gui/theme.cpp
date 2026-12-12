@@ -97,9 +97,10 @@ void place(Panel panel) {
     const float h           = vp->WorkSize.y;
     const float left        = w * 0.30f;
     const float right       = w - left;
-    const float config_h    = h * 0.56f;
-    const float timeline_h  = h * 0.20f;
-    const float lanes_h     = h * 0.30f;
+    // config needs the most height (16 rows of controls); stats fit in the rest
+    const float config_h   = h * 0.62f;
+    const float timeline_h = h * 0.20f;
+    const float lanes_h    = h * 0.30f;
     ImVec2 pos, size;
     switch (panel) {
     case Panel::config:

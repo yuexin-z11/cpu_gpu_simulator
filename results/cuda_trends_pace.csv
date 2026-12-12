@@ -1,0 +1,5 @@
+gpu,sm,cuda_runtime,driver,kernel,ms_per_launch,correct
+NVIDIA H100 80GB HBM3,sm_90,12090,13040,vecadd,0.0757331,1
+NVIDIA H100 80GB HBM3,sm_90,12090,13040,vecadd_strided,1.69829,1
+NVIDIA H100 80GB HBM3,sm_90,12090,13040,branchy,0.307523,1
+NVIDIA H100 80GB HBM3,sm_90,12090,13040,branchy_aligned,0.173779,1
