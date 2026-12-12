@@ -17,32 +17,21 @@ if [ ! -f cuda/trends.cu ]; then
     echo "error: submit this from the repository root (cuda/trends.cu not found)" >&2
     exit 1
 fi
-ENV_NAME="${SOCSIM_ENV:-socsim}"
 
-# compiler, nvcc, and build tools all come from the conda environment (setup.sh)
-if ! command -v conda >/dev/null 2>&1; then
-    module load anaconda3 2>/dev/null || module load miniforge3 2>/dev/null || true
-fi
-# conda's scripts read unset variables, so pause "set -u" around them
-set +u
-eval "$(conda shell.bash hook)"
-conda activate "$ENV_NAME"
-set -u
-# PACE's own CUDA module pairs nvcc with a system gcc that has no C++ compiler, so it is not used
-if ! command -v nvcc >/dev/null 2>&1; then
-    echo "error: no nvcc in '$ENV_NAME'; run: bash scripts/pace/setup.sh" >&2
-    exit 1
-fi
+# PACE's g++ and nvcc, conda's CMake
+SOCSIM_NEED_CUDA=1
+# shellcheck source=env.sh
+source scripts/pace/env.sh
 
 echo "== node $(hostname), job ${SLURM_JOB_ID:-?}"
 nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
-nvcc --version | tail -1
-"$CXX" --version | head -1
 
-# configured on this node, so CMake builds for the GPU it actually has
-# nvcc must use the conda C++ compiler, never whatever gcc is first on PATH
+# configured on this node, so CMake builds for the GPU it actually has; a fresh folder each
+# time, since a cache from another compiler would otherwise be reused
+rm -rf build-cuda
 cmake -S . -B build-cuda -DCMAKE_BUILD_TYPE=Release -DSOCSIM_BUILD_CUDA=ON \
-    -DCMAKE_CXX_COMPILER="$(command -v "$CXX")" -DCMAKE_CUDA_HOST_COMPILER="$(command -v "$CXX")"
+    -DCMAKE_CXX_COMPILER="$SOCSIM_CXX" -DCMAKE_CUDA_COMPILER="$SOCSIM_NVCC" \
+    -DCMAKE_CUDA_HOST_COMPILER="$SOCSIM_CXX"
 cmake --build build-cuda -j "${SLURM_CPUS_PER_TASK:-4}"
 
 ./build-cuda/cuda/socsim-cuda --out results/cuda_trends_pace.csv
