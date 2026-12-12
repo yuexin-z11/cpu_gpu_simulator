@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
-# PACE-ICE setup: creates (or updates) the "socsim" conda environment with every build tool,
-# including CUDA, so nvcc and the C++ compiler always come from the same place
+# PACE-ICE setup: creates the "socsim" conda environment with CMake, GLFW, and matplotlib
+# (compilers and CUDA come from PACE's modules; see env.sh)
 # usage: bash scripts/pace/setup.sh
 set -euo pipefail
 
 ENV_NAME="${SOCSIM_ENV:-socsim}"
-# the same versions as the tested local setup: CUDA 12.9 needs GCC 14 or older
-PACKAGES=(cmake "gxx=14" glfw matplotlib "cuda-version=12.9" cuda-nvcc cuda-cudart-dev)
+PACKAGES=(cmake glfw matplotlib)
 
 # PACE provides conda through a module; the name changes between semesters
 if ! command -v conda >/dev/null 2>&1; then
@@ -21,19 +20,25 @@ set +u
 eval "$(conda shell.bash hook)"
 set -u
 
+# an older version of this script put conda's compilers and CUDA in the environment;
+# they break on PACE, so such an environment is rebuilt without them
 if conda env list | awk '{print $1}' | grep -qx "$ENV_NAME"; then
-    echo "updating conda environment '$ENV_NAME' (adds anything missing)..."
+    if conda list -n "$ENV_NAME" | grep -qE "^(gxx|gcc|cuda-nvcc) "; then
+        echo "removing the old '$ENV_NAME' environment (it has conda compilers)..."
+        conda env remove -y -n "$ENV_NAME"
+    fi
+fi
+
+if conda env list | awk '{print $1}' | grep -qx "$ENV_NAME"; then
+    echo "updating conda environment '$ENV_NAME'..."
     conda install -y -n "$ENV_NAME" -c conda-forge "${PACKAGES[@]}"
 else
     echo "creating conda environment '$ENV_NAME' (a few minutes)..."
     conda create -y -n "$ENV_NAME" -c conda-forge "${PACKAGES[@]}"
 fi
 
-set +u
-conda activate "$ENV_NAME"
-set -u
 echo
-echo "ready: $(cmake --version | head -1)"
-echo "       $("$CXX" --version | head -1)"
-echo "       $(nvcc --version | tail -1)"
+# shellcheck source=env.sh
+source "$(dirname "$0")/env.sh"
+echo "cmake:        $(command -v cmake) ($(cmake --version | head -1))"
 echo "next: sbatch scripts/pace/cuda.sbatch, or scripts/pace/gui.sh inside an OnDemand desktop"

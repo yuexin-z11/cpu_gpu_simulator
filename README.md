@@ -166,28 +166,28 @@ Both trends hold on real hardware. Divergence matches closely, because both run 
 Two things are left to check on PACE-ICE: the replay window in an OnDemand desktop, and the CUDA run on a PACE GPU. The scripts in `scripts/pace/` do every step; run them from the repository root.
 
 ```sh
-# once, in any PACE-ICE terminal
+# in any PACE-ICE terminal (SSH, or OnDemand -> Clusters -> Shell)
 git clone https://github.com/yuexin-z11/cpu_gpu_simulator.git
 cd cpu_gpu_simulator
-bash scripts/pace/setup.sh             # creates the "socsim" conda environment
+bash scripts/pace/setup.sh                      # conda environment with CMake and GLFW
+sbatch scripts/pace/cuda.sbatch                 # CUDA run as a batch job on a GPU node
+SOCSIM_BUILD_ONLY=1 bash scripts/pace/gui.sh    # build the window now, open it later
+squeue -u $USER                                 # the CUDA job is done when it is no longer listed
+cat $(ls -t socsim-cuda-*.out | head -1)        # its log: GPU, kernel times, and the CSV
 
-# CUDA: a batch job on a GPU node; writes results/cuda_trends_pace.csv
-sbatch scripts/pace/cuda.sbatch        # or: sbatch --gres=gpu:V100:1 scripts/pace/cuda.sbatch
-squeue -u $USER                        # wait until the job is gone, then:
-cat socsim-cuda-*.out                  # the GPU, the kernel times, and the CSV
-
-# replay window: from a terminal INSIDE an OnDemand Interactive Desktop
+# in a terminal INSIDE an OnDemand Interactive Desktop
 # (https://ondemand-ice.pace.gatech.edu -> Interactive Apps -> Interactive Desktop)
-bash scripts/pace/gui.sh               # builds, saves replay_pace.ppm, then opens the window
+cd ~/cpu_gpu_simulator && bash scripts/pace/gui.sh   # saves replay_pace.ppm, then opens the window
 ```
 
 | Script | Does |
 | --- | --- |
-| `setup.sh` | Loads PACE's conda module and creates the `socsim` environment (CMake, GCC, GLFW, matplotlib); safe to run again |
-| `cuda.sbatch` | Slurm job: one GPU for 30 minutes; loads the CUDA module, builds on the GPU node so the code targets that GPU, runs `socsim-cuda`, and logs to `socsim-cuda-<job id>.out` |
-| `gui.sh` | Checks that the terminal can see the desktop's display, builds the window, saves a screenshot, then opens it |
+| `env.sh` | Shared by the others: takes PACE's `g++` (and `nvcc`) from its modules, then activates the `socsim` conda environment for CMake and GLFW |
+| `setup.sh` | Creates the `socsim` environment (CMake, GLFW, matplotlib); safe to run again |
+| `cuda.sbatch` | Slurm job: one GPU for 30 minutes; builds on the GPU node with PACE's `g++` as `nvcc`'s host compiler, runs `socsim-cuda`, writes `results/cuda_trends_pace.csv`, and logs to `socsim-cuda-<job id>.out` |
+| `gui.sh` | Builds the window with PACE's `g++`, saves a screenshot, then opens it; with `SOCSIM_BUILD_ONLY=1` it only builds, from any terminal |
 
-Module and GPU names change between semesters: if a `module load` fails, run `module avail` and set the right name. A different conda environment can be used with `SOCSIM_ENV=<name>`.
+The compilers come from PACE's modules because conda's C++ compiler cannot find its own helper program (`cc1plus`) on PACE. Module and GPU names change between semesters: if a `module load` fails, run `module avail` and load the right name. A GPU type can be requested with `sbatch --gres=gpu:V100:1 scripts/pace/cuda.sbatch`.
 
 ## Limitations
 
@@ -236,7 +236,7 @@ SoCSim is new work written for ECE 6122. It is not based on an assignment or sim
 ├── sweeps/                # sweep definitions
 ├── results/               # CSV files and plots
 ├── tools/                 # plotting scripts
-├── scripts/pace/          # PACE-ICE setup, CUDA batch job, and window scripts
+├── scripts/pace/          # PACE-ICE environment, CUDA batch job, and window scripts
 ├── docs/                  # README images
 └── phase2/                # placeholder for a future web interface
 ```
