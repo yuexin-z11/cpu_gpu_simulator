@@ -56,10 +56,6 @@ cmake --build build -j
 
 A welcome page explains each panel and suggests comparisons to try; the **Help** button opens it again.
 
-![Replay window mid-kernel: every warp of branchy runs only its even lanes](docs/replay_window.png)
-
-*Mid-kernel in `branchy.elf`: every warp runs only its even lanes (mask `0x5555`), which is branch divergence as it happens.*
-
 **CUDA comparison** (needs an NVIDIA GPU):
 
 ```sh
