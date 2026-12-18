@@ -48,6 +48,7 @@ endfunction()
 add_library(socsim_core
   src/config.cpp
   src/flat_memory.cpp
+  src/branch_predictor.cpp
   src/cache.cpp
   src/dram.cpp
   src/memory_system.cpp
@@ -85,6 +86,7 @@ if(SOCSIM_BUILD_TESTS)
     tests/test_sweep.cpp
     tests/test_executor.cpp
     tests/test_cpu_core.cpp
+    tests/test_branch_predictor.cpp
     tests/test_elf_loader.cpp
     tests/test_warp.cpp
     tests/test_gpu_core.cpp

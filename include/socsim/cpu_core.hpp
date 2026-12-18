@@ -1,6 +1,10 @@
 #pragma once
-// in-order RV32IM CPU: one instruction at a time, fixed cost per class
+// in-order RV32IM CPU, timed either one instruction at a time (simple) or as a
+// 5-stage pipeline with forwarding, hazards, and branch prediction (pipelined)
 
+#include <array>
+
+#include "socsim/branch_predictor.hpp"
 #include "socsim/config.hpp"
 #include "socsim/executor.hpp"
 #include "socsim/memory_system.hpp"
@@ -33,6 +37,8 @@ public:
 private:
     Cycle cost(const DecodedInst& inst) const;
     void handle_ecall();
+    bool step_simple(Cycle now);
+    bool step_pipelined(Cycle now);
 
     CpuConfig cfg_;
     MemorySystem& mem_;
@@ -43,6 +49,16 @@ private:
     bool doorbell_           = false;
     std::uint32_t exit_code_ = 0;
     CpuStats stats_;
+
+    // pipelined model: earliest cycle the next instruction can start EX (the one
+    // ahead has moved on to MEM), and earliest cycle MEM is free
+    Cycle ex_free_  = 0;
+    Cycle mem_free_ = 0;
+    // earliest EX start for the instruction after a wrong guess (fetch refill)
+    Cycle fetch_ready_ = 0;
+    // cycle each register's newest value can be forwarded into EX
+    std::array<Cycle, 32> reg_ready_{};
+    BranchPredictor predictor_;
 };
 
 }  // namespace socsim

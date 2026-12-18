@@ -60,6 +60,31 @@ void check_cache(const std::string& name, const CacheConfig& c) {
 }
 }  // namespace
 
+const char* model_name(CpuModel m) {
+    return m == CpuModel::pipelined ? "pipelined" : "simple";
+}
+
+const char* predictor_name(Predictor p) {
+    switch (p) {
+    case Predictor::none: return "none";
+    case Predictor::not_taken: return "not_taken";
+    default: return "two_bit";
+    }
+}
+
+CpuModel model_from_name(const std::string& name) {
+    if (name == "simple") return CpuModel::simple;
+    if (name == "pipelined") return CpuModel::pipelined;
+    throw std::invalid_argument("cpu: model must be \"simple\" or \"pipelined\"");
+}
+
+Predictor predictor_from_name(const std::string& name) {
+    if (name == "none") return Predictor::none;
+    if (name == "not_taken") return Predictor::not_taken;
+    if (name == "two_bit") return Predictor::two_bit;
+    throw std::invalid_argument("cpu: predictor must be \"none\", \"not_taken\" or \"two_bit\"");
+}
+
 ChipConfig config_from_json(const nlohmann::json& j) {
     ChipConfig c;
     // cpu instruction costs
@@ -69,6 +94,12 @@ ChipConfig config_from_json(const nlohmann::json& j) {
         read(s, "mul_cycles", c.cpu.mul_cycles);
         read(s, "div_cycles", c.cpu.div_cycles);
         read(s, "branch_cycles", c.cpu.branch_cycles);
+        // the pipeline options are names in JSON
+        if (s.contains("model")) c.cpu.model = model_from_name(s.at("model").get<std::string>());
+        if (s.contains("predictor"))
+            c.cpu.predictor = predictor_from_name(s.at("predictor").get<std::string>());
+        read(s, "predictor_entries", c.cpu.predictor_entries);
+        read(s, "mispredict_penalty", c.cpu.mispredict_penalty);
     }
     // gpu shape
     if (j.contains("gpu")) {
@@ -96,7 +127,11 @@ nlohmann::json config_to_json(const ChipConfig& c) {
     j["cpu"] = {{"alu_cycles", c.cpu.alu_cycles},
                 {"mul_cycles", c.cpu.mul_cycles},
                 {"div_cycles", c.cpu.div_cycles},
-                {"branch_cycles", c.cpu.branch_cycles}};
+                {"branch_cycles", c.cpu.branch_cycles},
+                {"model", model_name(c.cpu.model)},
+                {"predictor", predictor_name(c.cpu.predictor)},
+                {"predictor_entries", c.cpu.predictor_entries},
+                {"mispredict_penalty", c.cpu.mispredict_penalty}};
     j["gpu"] = {{"num_warps", c.gpu.num_warps}, {"warp_size", c.gpu.warp_size}};
     // the three caches share one writer
     j["cpu_l1"]     = cache_to_json(c.cpu_l1);
@@ -120,6 +155,10 @@ void validate(const ChipConfig& c) {
     check_cache("cpu_l1", c.cpu_l1);
     check_cache("gpu_l1", c.gpu_l1);
     check_cache("l2", c.l2);
+    // the predictor indexes its tables with pc bits
+    if (!is_pow2(c.cpu.predictor_entries)) {
+        throw std::invalid_argument("cpu: predictor_entries must be a power of two");
+    }
     // active_mask has one bit per lane, 32 bits
     if (c.gpu.warp_size == 0 || c.gpu.warp_size > 32) {
         throw std::invalid_argument("gpu: warp_size must be 1 to 32");

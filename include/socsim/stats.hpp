@@ -15,6 +15,21 @@ struct CpuStats {
     std::uint64_t cycles            = 0;
     std::uint64_t mem_stall_cycles  = 0;
     std::uint64_t fence_poll_cycles = 0;
+    // the rest is filled in by the pipelined model only
+    bool pipelined = false;
+    // branches and jumps executed
+    std::uint64_t branches = 0;
+    // of those, how many had the next pc guessed wrong (every one with predictor none)
+    std::uint64_t mispredicts = 0;
+    // cycles an instruction waited for an operand (load-use, mul, div results)
+    std::uint64_t data_stall_cycles = 0;
+    // cycles lost refilling the pipeline after a wrong guess
+    std::uint64_t branch_stall_cycles = 0;
+
+    // cycles per instruction, from the first fetch to the last instruction's end
+    double cpi() const;
+    // correctly guessed branches and jumps / all of them
+    double prediction_accuracy() const;
 };
 
 struct GpuStats {

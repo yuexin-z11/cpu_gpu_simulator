@@ -105,3 +105,30 @@ TEST(config_validate) {
     c.dram.bytes_per_cycle = 0;
     EXPECT_EQ(rejects(c), true);
 }
+
+// the CPU model and predictor are read by name; unknown names and table sizes are refused
+TEST(config_cpu_pipeline_options) {
+    const ChipConfig c = config_from_json(nlohmann::json::parse(
+        R"({"cpu": {"model": "pipelined", "predictor": "not_taken", "predictor_entries": 128}})"));
+    EXPECT(c.cpu.model == CpuModel::pipelined);
+    EXPECT(c.cpu.predictor == Predictor::not_taken);
+    EXPECT_EQ(c.cpu.predictor_entries, 128u);
+    // defaults: the simple model, with a 2-bit predictor ready if the model is switched
+    EXPECT(ChipConfig{}.cpu.model == CpuModel::simple);
+    EXPECT(ChipConfig{}.cpu.predictor == Predictor::two_bit);
+    // a round trip keeps the names
+    EXPECT(config_from_json(config_to_json(c)).cpu.predictor == Predictor::not_taken);
+
+    // "gshare" is not a predictor SoCSim has
+    bool threw = false;
+    try {
+        config_from_json(nlohmann::json::parse(R"({"cpu": {"predictor": "gshare"}})"));
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    EXPECT_EQ(threw, true);
+    // 48 entries cannot be indexed with pc bits
+    ChipConfig bad            = ChipConfig{};
+    bad.cpu.predictor_entries = 48;
+    EXPECT_EQ(rejects(bad), true);
+}
