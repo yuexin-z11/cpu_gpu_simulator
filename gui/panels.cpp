@@ -55,18 +55,33 @@ void pick_u32(const char* label, std::uint32_t& value, const std::uint32_t* opti
     }
 }
 
-// the phase at cycle `c`, with its colour
-const char* phase_at(const Phases& p, Cycle c, ImVec4& col) {
-    if (p.launch == 0 || c < p.launch) {
+// the phase at cycle `c`, with its colour; kernels are numbered when there are several
+std::string phase_at(const Phases& p, Cycle c, ImVec4& col) {
+    if (p.kernels.empty() || c < p.launch) {
         col = color::kSetup;
         return "CPU setup";
     }
-    if (c < p.kernel_done) {
-        col = color::kKernel;
-        return "GPU kernel";
+    const std::size_t n = p.kernels.size();
+    for (std::size_t k = 0; k < n; ++k) {
+        if (c < p.kernels[k].launch) {
+            col = color::kSetup;
+            return "CPU between kernels";
+        }
+        if (c < p.kernels[k].done) {
+            col = color::kKernel;
+            if (n == 1) return "GPU kernel";
+            return "GPU kernel " + std::to_string(k + 1) + " of " + std::to_string(n);
+        }
     }
     col = color::kCheck;
     return "CPU check";
+}
+
+// launch cycle of the first kernel after `c`, wrapping round to the first kernel
+Cycle next_launch(const Phases& p, Cycle c) {
+    for (const KernelSpan& k : p.kernels)
+        if (k.launch > c) return k.launch;
+    return p.launch;
 }
 
 double rate(const HitMiss& hm) {
@@ -153,8 +168,8 @@ void draw_controls(UiState& ui, Replay& replay) {
     if (ImGui::Button("|<")) replay.seek(0);
     ImGui::SetItemTooltip("back to cycle 0");
     ImGui::SameLine();
-    if (ImGui::Button("Kernel")) replay.seek(p.launch);
-    ImGui::SetItemTooltip("jump to the GPU kernel launch");
+    if (ImGui::Button("Kernel")) replay.seek(next_launch(p, replay.cursor()));
+    ImGui::SetItemTooltip("jump to the next GPU kernel launch");
     ImGui::SameLine();
     if (ImGui::Button("+1")) replay.step(1);
     ImGui::SameLine();
@@ -190,12 +205,12 @@ void draw_timeline(const UiState& ui, const Replay& replay) {
 
     // where the cursor is, in the colour of its phase
     ImVec4 phase_col;
-    const char* phase = phase_at(p, c, phase_col);
+    const std::string phase = phase_at(p, c, phase_col);
     if (ui.fonts.mono) ImGui::PushFont(ui.fonts.mono);
     ImGui::Text("cycle %s / %s", grouped(c).c_str(), grouped(p.end).c_str());
     if (ui.fonts.mono) ImGui::PopFont();
     ImGui::SameLine(0, 20);
-    ImGui::TextColored(phase_col, "%s", phase);
+    ImGui::TextColored(phase_col, "%s", phase.c_str());
 
     // one bar for the whole run, split into the three phases, names inside when they fit;
     // the gap above it leaves room for the cursor marker
@@ -207,18 +222,39 @@ void draw_timeline(const UiState& ui, const Replay& replay) {
     const auto x_of    = [&](Cycle at) {
         return o.x + width * static_cast<float>(static_cast<double>(at) / span);
     };
-    const Cycle launch = p.launch ? p.launch : p.end;
-    const Cycle done   = p.launch ? p.kernel_done : p.end;
-    const auto segment = [&](Cycle from, Cycle to, const ImVec4& col, const char* name) {
+    const bool ran     = !p.kernels.empty();
+    const Cycle launch = ran ? p.launch : p.end;
+    const Cycle done   = ran ? p.kernel_done : p.end;
+    // draws one span of the bar with `name` inside, or `short_name` if only that fits
+    const auto segment = [&](Cycle from, Cycle to, const ImVec4& col, const char* name,
+                             const char* short_name = nullptr) {
         const ImVec2 a(x_of(from), o.y), b(x_of(to), o.y + height);
         dl->AddRectFilled(a, b, ImGui::ColorConvertFloat4ToU32(col));
-        const ImVec2 t = ImGui::CalcTextSize(name);
-        if (b.x - a.x > t.x + 8)
+        for (const char* label : {name, short_name}) {
+            if (!label) continue;
+            const ImVec2 t = ImGui::CalcTextSize(label);
+            if (b.x - a.x <= t.x + 8) continue;
             dl->AddText(ImVec2((a.x + b.x - t.x) / 2, o.y + (height - t.y) / 2),
-                        IM_COL32(255, 255, 255, 235), name);
+                        IM_COL32(255, 255, 255, 235), label);
+            break;
+        }
     };
     segment(0, launch, color::kSetup, "CPU setup");
-    segment(launch, done, color::kKernel, "GPU kernel");
+    // each kernel in green, CPU time between kernels in the setup colour
+    Cycle gpu_cycles = 0;
+    for (std::size_t k = 0; k < p.kernels.size(); ++k) {
+        const KernelSpan& s = p.kernels[k];
+        if (k > 0) segment(p.kernels[k - 1].done, s.launch, color::kSetup, "CPU");
+        const std::string name =
+            p.kernels.size() == 1 ? "GPU kernel" : "Kernel " + std::to_string(k + 1);
+        const std::string short_name = "K" + std::to_string(k + 1);
+        segment(s.launch, s.done, color::kKernel, name.c_str(), short_name.c_str());
+        // a dark line where one kernel hands over to the next
+        if (k > 0)
+            dl->AddLine(ImVec2(x_of(s.launch), o.y), ImVec2(x_of(s.launch), o.y + height),
+                        IM_COL32(10, 14, 24, 255), 2.0f);
+        gpu_cycles += s.done - s.launch;
+    }
     segment(done, p.end, color::kCheck, "CPU check");
     // the cursor: a white line with a marker above the bar
     const float x = x_of(c);
@@ -239,7 +275,9 @@ void draw_timeline(const UiState& ui, const Replay& replay) {
         ImGui::SameLine(0, 30);
     };
     legend(color::kSetup, "CPU setup", launch);
-    legend(color::kKernel, "GPU kernel", done - launch);
+    const std::string kernels_label =
+        p.kernels.size() > 1 ? std::to_string(p.kernels.size()) + " GPU kernels" : "GPU kernel";
+    legend(color::kKernel, kernels_label.c_str(), gpu_cycles);
     legend(color::kCheck, "CPU check", p.end - done);
     ImGui::NewLine();
     ImGui::End();
@@ -398,6 +436,7 @@ void draw_stats(const UiState& ui, const Replay& replay) {
         const ImVec4 text = ImGui::GetStyle().Colors[ImGuiCol_Text];
         stat_row(mono, "total cycles", grouped(r.total_cycles), text);
         stat_row(mono, "GPU cycles", grouped(r.gpu.cycles), color::kKernel);
+        stat_row(mono, "GPU kernels", grouped(r.gpu.kernels), text);
         stat_row(mono, "CPU instructions", grouped(r.cpu.instructions), text);
         stat_row(mono, "warp instructions", grouped(r.gpu.warp_instructions), text);
         // 100% = every lane of every issue did work
@@ -477,10 +516,14 @@ void draw_help(UiState& ui) {
     item(color::kGood, "4.",
          "Shrink the L2 to 4096 B and rerun matmul.elf: watch its L2 hit "
          "rate fall.");
+    item(color::kGood, "5.",
+         "Run pipeline.elf: the CPU queues three kernels at once, and the timeline "
+         "shows them run back to back; Kernel steps from one to the next.");
 
     ImGui::SeparatorText("Controls");
     para(
-        "|< and Kernel jump to the start and to the launch, +1 and +100 step, Play runs at "
+        "|< jumps to the start and Kernel to the next kernel launch, +1 and +100 step, Play runs "
+        "at "
         "the speed slider's rate, and the cycle slider moves anywhere. Help reopens this "
         "page.");
 

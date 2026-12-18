@@ -3,7 +3,7 @@
 **Author:** Yuexin Zhang  
 **Status:** Under active development. The simulator, its replay window, and a CUDA comparison on real GPUs all work today; I am still adding to it (see [Under development](#under-development)).
 
-SoCSim simulates a small chip, cycle by cycle: a RISC-V CPU and a GPU that share caches and memory. The CPU prepares data and launches a kernel on the GPU, which runs it in warps of lanes, and SoCSim reports whether the program's answer was right, how many cycles it took, and where the time went. It is built to make GPU effects such as memory coalescing, branch divergence, and cache size easy to measure and to see.
+SoCSim simulates a small chip, cycle by cycle: a RISC-V CPU and a GPU that share caches and memory. The CPU prepares data and launches kernels on the GPU, one at a time or several through a command queue, and the GPU runs each in warps of lanes; and SoCSim reports whether the program's answer was right, how many cycles it took, and where the time went. It is built to make GPU effects such as memory coalescing, branch divergence, and cache size easy to measure and to see.
 
 ![SoCSim's replay window running branchy.elf](docs/replay_window.png)
 
@@ -12,7 +12,8 @@ SoCSim simulates a small chip, cycle by cycle: a RISC-V CPU and a GPU that share
 ## What it does
 
 - **Simulates** an RV32IM CPU and a SIMT GPU that runs the same instruction set, with private L1 caches, a shared L2, and DRAM.
-- **Runs real programs**: five C workloads, compiled for RISC-V and included ready to run.
+- **Runs real programs**: seven C workloads, compiled for RISC-V and included ready to run.
+- **Queues kernels**: the CPU can submit several kernels at once and keep working while the GPU runs them in order.
 - **Sweeps** many chip configurations in parallel on `std::thread` workers, with results that are identical at any thread count.
 - **Replays** a run in a window: the timeline, which warp lanes are active, and cache behaviour, cycle by cycle.
 - **Checks itself against real GPUs**: the same comparisons as CUDA kernels on an NVIDIA GPU.
@@ -36,7 +37,7 @@ Any multi-core CPU will do; more cores make sweeps faster. nlohmann/json, Dear I
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
-./build/socsim_tests                     # 61 checks
+./build/socsim_tests                     # 67 checks
 
 # one program on the default chip
 ./build/socsim run --config configs/default.json --program programs/bin/branchy.elf
@@ -66,13 +67,14 @@ cmake --build build -j
 
 ## Results
 
-All results use `configs/default.json` (4 warps of 16 lanes). GPU cycles run from the kernel launch to its completion.
+All results use `configs/default.json` (4 warps of 16 lanes). GPU cycles run from each kernel's launch to its completion, added up over kernels.
 
 | Experiment | Result |
 | --- | --- |
 | Coalescing: `vecadd` vs `vecadd_strided` | 1.00 vs 14.58 cache lines per memory instruction; 2,522 vs 3,299 GPU cycles |
 | Divergence: `branchy` vs `branchy_aligned` | 50.6% vs 100% of lanes active; 7,268 vs 4,323 GPU cycles |
 | L2 size: `matmul`, 4 KB → 128 KB | L2 misses fall from 17,666 to 770 and level off once the 48 KB of data fits |
+| Command queue: `pipeline` vs `pipeline_sync` (3 kernels) | 35,104 vs 42,059 total cycles (about 17% fewer) for the same GPU work, because the CPU keeps working while queued kernels run |
 | Parallel sweep: 64 configurations | 1.9x faster on 2 threads, 3.6x on 4, 7.0x on 16 |
 | Determinism | identical results at every thread count |
 
@@ -95,20 +97,19 @@ The raw numbers are in `results/`.
 - **CPU:** in order, one instruction at a time, with a fixed cost per instruction class plus memory latency.
 - **GPU:** runs RV32IM, the same instruction set as the CPU, in SIMT style. Each lane has its own program counter; a warp issues the lowest one, so lanes that took a different branch wait their turn. A kernel reads its lane and warp IDs from read-only CSRs (`0xCC0`–`0xCC2`).
 - **Memory:** set-associative LRU caches that track tags only (all data lives in one flat memory), each moving one 64-byte line per cycle, and DRAM with a fixed latency and a bandwidth limit.
-- **Launch:** the CPU writes a launch packet and a doorbell, and waits on a completion fence that the GPU writes.
+- **Launch:** for one kernel, the CPU writes a launch packet and a doorbell, and waits on a completion fence that the GPU writes. For several, it fills slots in an 8-entry ring of launch packets and raises a tail counter; the GPU runs them in order and raises a done counter, so the CPU can submit and carry on (`enqueue_kernel` and `wait_queue` in `programs/src/common/socsim.h`).
 - **Sweeps:** each `std::thread` worker claims the next configuration from an atomic counter, runs its own simulator, and writes only that configuration's result.
 
 ## Under development
 
 Planned next, roughly in order:
 
-1. Several kernel launches per program through a command queue.
-2. Banked DRAM with request scheduling, and MSHRs so cache misses can overlap.
-3. A pipelined CPU with hazards and branch prediction.
-4. GPU shared memory, barriers, atomics, and more than one GPU core.
-5. Breakdowns of where cycles go, and hints that point at poor coalescing or divergence.
-6. `matmul` in the CUDA comparison, with Nsight Compute profiling.
-7. A web or WebAssembly version of the replay window.
+1. Banked DRAM with request scheduling, and MSHRs so cache misses can overlap.
+2. A pipelined CPU with hazards and branch prediction.
+3. GPU shared memory, barriers, atomics, and more than one GPU core.
+4. Breakdowns of where cycles go, and hints that point at poor coalescing or divergence.
+5. `matmul` in the CUDA comparison, with Nsight Compute profiling.
+6. A web or WebAssembly version of the replay window.
 
 ## Repository layout
 
@@ -117,9 +118,9 @@ Planned next, roughly in order:
 ├── include/socsim/, src/  # the simulator, one class per component
 ├── gui/                   # the replay window
 ├── cuda/                  # the CUDA comparison
-├── programs/              # the five workloads in C (src/) and compiled for RISC-V (bin/)
+├── programs/              # the seven workloads in C (src/) and compiled for RISC-V (bin/)
 ├── configs/, sweeps/      # the default chip and the sweep definitions
-├── tests/                 # 61 checks
+├── tests/                 # 67 checks
 ├── results/               # CSV files and plots
 ├── tools/                 # plotting scripts
 └── docs/                  # screenshots

@@ -19,14 +19,36 @@ constexpr std::uint32_t kLaneStackBytes = 0x400;
 GpuCore::GpuCore(const GpuConfig& cfg, MemorySystem& mem, EventLog& log)
     : cfg_(cfg), mem_(mem), log_(log) {}
 
-void GpuCore::launch(Cycle now) {
-    // read the launch packet the CPU wrote (3 words, in struct order)
-    const FlatMemory& m = mem_.data();
+namespace {
+// reads the 3-word launch packet at `at`, in struct order
+LaunchPacket read_packet(const FlatMemory& m, Addr at) {
     LaunchPacket pkt;
-    pkt.kernel_entry = m.read32(mmio::kLaunchPacket + 0);
-    pkt.args_ptr     = m.read32(mmio::kLaunchPacket + 4);
-    pkt.num_warps    = m.read32(mmio::kLaunchPacket + 8);
+    pkt.kernel_entry = m.read32(at + 0);
+    pkt.args_ptr     = m.read32(at + 4);
+    pkt.num_warps    = m.read32(at + 8);
+    return pkt;
+}
+}  // namespace
 
+void GpuCore::reset() {
+    warps_.clear();
+    rr_next_      = 0;
+    busy_         = false;
+    launch_cycle_ = 0;
+    from_queue_   = false;
+    queue_head_   = 0;
+    queue_done_   = 0;
+    kernel_index_ = 0;
+    stats_        = GpuStats{};
+}
+
+void GpuCore::launch(Cycle now) {
+    // a doorbell while a kernel runs is ignored
+    if (busy_) return;
+    start(read_packet(mem_.data(), mmio::kLaunchPacket), false, now);
+}
+
+void GpuCore::start(const LaunchPacket& pkt, bool from_queue, Cycle now) {
     // one Warp per requested warp, each with warp_size lanes
     warps_.clear();
     for (std::uint32_t w = 0; w < pkt.num_warps; ++w) {
@@ -38,9 +60,27 @@ void GpuCore::launch(Cycle now) {
 
     rr_next_      = 0;
     launch_cycle_ = now;
-    stats_        = GpuStats{};
-    // busy only if there is something to run
-    busy_ = !warps_.empty();
+    from_queue_   = from_queue;
+    busy_         = true;
+    log_.record(now, EventKind::kernel_start, kernel_index_, pkt.num_warps);
+    // a kernel with no warps is done at once
+    if (warps_.empty()) finish(now);
+}
+
+void GpuCore::finish(Cycle now) {
+    if (from_queue_) {
+        // one more queued kernel done; the host waits until this reaches its tail
+        mem_.data().write32(mmio::kQueueDone, ++queue_done_);
+    } else {
+        // tell the CPU the kernel is done
+        mem_.data().write32(mmio::kFence, mmio::kFenceDone);
+    }
+    // launch to completion, added up over kernels
+    stats_.cycles += now - launch_cycle_;
+    ++stats_.kernels;
+    busy_ = false;
+    log_.record(now, EventKind::kernel_done, kernel_index_, 0);
+    ++kernel_index_;
 }
 
 std::uint32_t GpuCore::select_warp(Cycle now) {
@@ -126,7 +166,15 @@ void GpuCore::issue(Warp& w, Cycle now) {
 }
 
 void GpuCore::step(Cycle now) {
-    if (!busy_) return;
+    if (!busy_) {
+        // idle: start the next queued kernel, if the host has submitted one
+        const std::uint32_t tail = mem_.data().read32(mmio::kQueueTail);
+        if (queue_head_ == tail) return;
+        const Addr slot = mmio::kQueue + (queue_head_ % mmio::kQueueSlots) * mmio::kQueueSlotBytes;
+        ++queue_head_;
+        start(read_packet(mem_.data(), slot), true, now);
+        if (!busy_) return;
+    }
     const std::uint32_t i = select_warp(now);
     if (i < warps_.size()) issue(warps_[i], now);
 
@@ -136,12 +184,7 @@ void GpuCore::step(Cycle now) {
         if (w.ready_at > now) return;
     }
 
-    // tell the CPU the kernel is done
-    mem_.data().write32(mmio::kFence, mmio::kFenceDone);
-    // launch to completion
-    stats_.cycles = now - launch_cycle_;
-    busy_         = false;
-    log_.record(now, EventKind::kernel_done, 0, 0);
+    finish(now);
 }
 
 }  // namespace socsim

@@ -13,12 +13,20 @@
 
 namespace gui {
 
+// one GPU kernel's start and end, in cycles
+struct KernelSpan {
+    socsim::Cycle launch = 0;
+    socsim::Cycle done   = 0;
+};
+
 // where the run's phases start and end, in cycles
 struct Phases {
-    // 0 if the program never launched a kernel
+    // first launch and last completion; both 0 if the program never launched a kernel
     socsim::Cycle launch      = 0;
     socsim::Cycle kernel_done = 0;
     socsim::Cycle end         = 0;
+    // every kernel, in launch order
+    std::vector<KernelSpan> kernels;
 };
 
 // hits and misses of one cache, counted up to some cycle

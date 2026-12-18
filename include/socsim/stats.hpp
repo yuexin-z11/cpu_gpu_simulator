@@ -25,8 +25,10 @@ struct GpuStats {
     std::uint64_t warp_mem_instructions = 0;
     // after coalescing
     std::uint64_t cache_line_requests = 0;
-    // launch to completion
+    // launch to completion, summed over every kernel
     std::uint64_t cycles = 0;
+    // kernels run to completion
+    std::uint64_t kernels = 0;
 
     // active lanes / warp size, averaged over issued instructions
     double divergence_efficiency(std::uint32_t warp_size) const;
