@@ -8,7 +8,7 @@ CFLAGS  := -march=rv32im_zicsr -mabi=ilp32 -O2 -ffreestanding -nostdlib -static 
            -fno-builtin -Isrc
 LDFLAGS := -T src/common/link.ld -Wl,--no-warn-rwx-segments
 
-PROGRAMS := vecadd vecadd_strided branchy branchy_aligned matmul
+PROGRAMS := vecadd vecadd_strided branchy branchy_aligned matmul pipeline pipeline_sync
 
 all: $(PROGRAMS:%=bin/%.elf)
 

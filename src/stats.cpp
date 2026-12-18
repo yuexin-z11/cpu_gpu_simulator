@@ -67,7 +67,8 @@ std::string format_summary(const RunResult& r, std::uint32_t warp_size) {
 
     // gpu: work done and the two SIMT metrics
     out << std::fixed << std::setprecision(1);
-    out << "gpu: " << r.gpu.cycles << " cycles, " << r.gpu.warp_instructions
+    out << "gpu: " << r.gpu.cycles << " cycles over " << r.gpu.kernels
+        << (r.gpu.kernels == 1 ? " kernel, " : " kernels, ") << r.gpu.warp_instructions
         << " warp instructions\n"
         << "  divergence efficiency: " << 100.0 * r.gpu.divergence_efficiency(warp_size) << "%\n";
     out << std::setprecision(2)

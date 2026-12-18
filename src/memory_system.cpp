@@ -10,7 +10,9 @@ MemorySystem::MemorySystem(const ChipConfig& cfg)
 
 Cycle MemorySystem::access(Cycle now, const MemRequest& req) {
     // control registers are not cached
-    if (req.addr == mmio::kDoorbell || req.addr == mmio::kFence) return 1;
+    if (req.addr == mmio::kDoorbell || req.addr == mmio::kFence || req.addr == mmio::kQueueTail
+        || req.addr == mmio::kQueueDone)
+        return 1;
 
     // each side has its own L1
     Cache& l1 = (req.source == Requester::gpu) ? gpu_l1_ : cpu_l1_;

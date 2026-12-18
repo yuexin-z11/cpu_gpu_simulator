@@ -102,3 +102,26 @@ TEST(replay_playback) {
     r.advance(1.0);
     EXPECT_EQ(r.cursor(), 15u);
 }
+
+// pipeline's timeline: three kernels back to back, and the CPU keeps working meanwhile
+TEST(replay_pipeline_kernels) {
+    gui::Replay r        = replay_of("pipeline");
+    const gui::Phases& p = r.phases();
+    EXPECT_EQ(p.kernels.size(), 3u);
+    // in order, each starting once the previous one is done
+    EXPECT(p.kernels[0].done <= p.kernels[1].launch);
+    EXPECT(p.kernels[1].done <= p.kernels[2].launch);
+    EXPECT_EQ(p.launch, p.kernels[0].launch);
+    EXPECT_EQ(p.kernel_done, p.kernels[2].done);
+    // the spans add up to the GPU cycles in the stats
+    Cycle sum = 0;
+    for (const gui::KernelSpan& k : p.kernels)
+        sum += k.done - k.launch;
+    EXPECT_EQ(sum, r.result().gpu.cycles);
+    // CPU L1 lookups go on while the queue runs (the CPU works out the expected answer)
+    r.seek(p.launch);
+    const std::uint64_t before = r.cache_counts(0).hits + r.cache_counts(0).misses;
+    r.seek(p.kernel_done);
+    const std::uint64_t after = r.cache_counts(0).hits + r.cache_counts(0).misses;
+    EXPECT(after > before);
+}

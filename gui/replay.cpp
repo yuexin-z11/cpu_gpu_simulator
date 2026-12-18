@@ -34,11 +34,13 @@ void Replay::load(const socsim::ChipConfig& cfg, const std::string& program) {
     std::array<std::vector<socsim::Cycle>, 3> hits, misses;
     for (const socsim::Event& e : sim.event_log().events()) {
         switch (e.kind) {
-        // cpu_phase value 1 = launch
-        case socsim::EventKind::cpu_phase:
-            if (e.value == 1 && phases.launch == 0) phases.launch = e.cycle;
+        // kernels run one at a time, so each done closes the latest start
+        case socsim::EventKind::kernel_start:
+            phases.kernels.push_back(KernelSpan{e.cycle, e.cycle});
             break;
-        case socsim::EventKind::kernel_done: phases.kernel_done = e.cycle; break;
+        case socsim::EventKind::kernel_done:
+            if (!phases.kernels.empty()) phases.kernels.back().done = e.cycle;
+            break;
         case socsim::EventKind::warp_issue:
             if (e.id >= issues.size()) issues.resize(e.id + 1);
             issues[e.id].push_back(Issue{e.cycle, e.value});
@@ -48,6 +50,10 @@ void Replay::load(const socsim::ChipConfig& cfg, const std::string& program) {
             break;
         default: break;
         }
+    }
+    if (!phases.kernels.empty()) {
+        phases.launch      = phases.kernels.front().launch;
+        phases.kernel_done = phases.kernels.back().done;
     }
     // port queueing can record a lookup later than the next request's start, so sort
     for (auto& w : issues)

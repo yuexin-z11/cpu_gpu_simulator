@@ -20,7 +20,8 @@ TEST(default_config_loads) {
 
 // every example program checks its own output and exits 0
 TEST(all_programs_pass) {
-    for (const char* name : {"vecadd", "vecadd_strided", "branchy", "branchy_aligned", "matmul"}) {
+    for (const char* name : {"vecadd", "vecadd_strided", "branchy", "branchy_aligned", "matmul",
+                             "pipeline", "pipeline_sync"}) {
         const RunResult r = run_program(name);
         EXPECT_EQ(r.passed, true);
         EXPECT_EQ(r.exit_reason, std::string("exit"));
@@ -52,4 +53,24 @@ TEST(divergence_trend) {
     // no divergence at all
     EXPECT(aligned.gpu.divergence_efficiency(lanes) == 1.0);
     EXPECT(aligned.gpu.cycles < split.gpu.cycles);
+}
+
+// pipeline queues three kernels; single-launch programs still run exactly one
+TEST(pipeline_runs_three_queued_kernels) {
+    const RunResult r = run_program("pipeline");
+    EXPECT_EQ(r.passed, true);
+    EXPECT_EQ(r.gpu.kernels, 3u);
+    EXPECT_EQ(run_program("vecadd").gpu.kernels, 1u);
+}
+
+// result 6: queuing the kernels lets the CPU work during them, so the run is shorter
+// while the GPU does the same work
+TEST(queue_overlap_trend) {
+    const RunResult queued   = run_program("pipeline");
+    const RunResult blocking = run_program("pipeline_sync");
+    EXPECT_EQ(queued.gpu.kernels, 3u);
+    EXPECT_EQ(blocking.gpu.kernels, 3u);
+    EXPECT_EQ(queued.gpu.warp_instructions, blocking.gpu.warp_instructions);
+    EXPECT_EQ(queued.total_cycles, 35104u);
+    EXPECT_EQ(blocking.total_cycles, 42059u);
 }

@@ -10,20 +10,21 @@
 namespace socsim {
 
 enum class EventKind : std::uint8_t {
-    // value: 0 = setup, 1 = launch, 2 = waiting on fence, 3 = check
-    cpu_phase,
+    // id = kernel index (0, 1, ... in launch order), value = warps
+    kernel_start,
     // id = warp, value = active lane mask
     warp_issue,
     // id = cache (0 cpu_l1, 1 gpu_l1, 2 l2), value = 1 hit / 0 miss
     cache_access,
     // value = bytes
     dram_access,
+    // id = kernel index
     kernel_done,
 };
 
 struct Event {
     Cycle cycle         = 0;
-    EventKind kind      = EventKind::cpu_phase;
+    EventKind kind      = EventKind::kernel_start;
     std::uint32_t id    = 0;
     std::uint32_t value = 0;
 };
