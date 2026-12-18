@@ -3,7 +3,7 @@
 **Author:** Yuexin Zhang  
 **Status:** Under active development. The simulator, its replay window, and a CUDA comparison on real GPUs all work today; I am still adding to it (see [Under development](#under-development)).
 
-SoCSim simulates a small chip, cycle by cycle: a RISC-V CPU and a GPU that share caches and memory. The CPU prepares data and launches kernels on the GPU, one at a time or several through a command queue, and the GPU runs each in warps of lanes; and SoCSim reports whether the program's answer was right, how many cycles it took, and where the time went. It is built to make GPU effects such as memory coalescing, branch divergence, and cache size easy to measure and to see.
+SoCSim simulates a small chip, cycle by cycle: a RISC-V CPU and a GPU that share caches and memory. The CPU prepares data and launches kernels on the GPU, one at a time or several through a command queue, and the GPU runs each in warps of lanes. SoCSim reports whether the program's answer was right, how many cycles it took, and where the time went. It is built to make GPU effects such as memory coalescing, branch divergence, and cache size easy to measure and to see.
 
 ![SoCSim's replay window running branchy.elf](docs/replay_window.png)
 
