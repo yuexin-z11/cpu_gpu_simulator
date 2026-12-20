@@ -42,7 +42,8 @@ private:
 
     CpuConfig cfg_;
     MemorySystem& mem_;
-    EventLog& log_;
+    // kept for CPU events in the replay; nothing is recorded from the CPU yet
+    [[maybe_unused]] EventLog& log_;
     RegFile regs_;
     Cycle busy_until_        = 0;
     bool halted_             = false;

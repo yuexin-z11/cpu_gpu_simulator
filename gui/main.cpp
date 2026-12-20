@@ -1,4 +1,5 @@
-// socsim-gui: runs a program with event recording and replays it in a window
+// socsim-gui: runs a program with event recording and replays it in a window (on the
+// desktop through GLFW and OpenGL, or in a browser through Emscripten and WebGL 2)
 
 #include <algorithm>
 #include <cstdio>
@@ -9,6 +10,11 @@
 #include <string>
 #include <vector>
 
+#ifdef __EMSCRIPTEN__
+#include <GLES3/gl3.h>
+#include <emscripten.h>
+#include <emscripten/html5.h>
+#endif
 #include <GLFW/glfw3.h>
 #include <imgui.h>
 #include <imgui_impl_glfw.h>
@@ -38,6 +44,23 @@ void load_gl(F& fn, const char* name) {
     fn = reinterpret_cast<F>(glfwGetProcAddress(name));
 }
 
+// fills `gl`: from GLFW on the desktop, straight from WebGL in the browser
+void load_all(Gl& gl) {
+#ifdef __EMSCRIPTEN__
+    gl.viewport    = glViewport;
+    gl.clear_color = glClearColor;
+    gl.clear       = glClear;
+    gl.pixel_store = glPixelStorei;
+    gl.read_pixels = glReadPixels;
+#else
+    load_gl(gl.viewport, "glViewport");
+    load_gl(gl.clear_color, "glClearColor");
+    load_gl(gl.clear, "glClear");
+    load_gl(gl.pixel_store, "glPixelStorei");
+    load_gl(gl.read_pixels, "glReadPixels");
+#endif
+}
+
 // writes the current framebuffer to `path` as a binary PPM image (rows flipped top-down)
 bool save_ppm(const Gl& gl, int width, int height, const std::string& path) {
     std::vector<unsigned char> pixels(static_cast<std::size_t>(width) * height * 3);
@@ -65,6 +88,62 @@ std::vector<std::string> find_programs() {
     return out;
 }
 
+// everything one frame needs, so the browser can call frame() on its own schedule
+struct App {
+    GLFWwindow* window = nullptr;
+    Gl gl;
+    gui::UiState ui;
+    gui::Replay replay;
+    std::string screenshot;
+    int frames  = 0;
+    double last = 0.0;
+};
+
+// draws one frame; with --screenshot, saves the 5th frame and asks the window to close
+void frame(App& app) {
+    glfwPollEvents();
+#ifdef __EMSCRIPTEN__
+    // follow the browser window, so the fixed layout always fills the page
+    // the canvas is styled to fill the page, so its CSS size is the page size
+    double css_w = 0.0, css_h = 0.0;
+    emscripten_get_element_css_size("#canvas", &css_w, &css_h);
+    const int page_w = static_cast<int>(css_w);
+    const int page_h = static_cast<int>(css_h);
+    int win_w = 0, win_h = 0;
+    glfwGetWindowSize(app.window, &win_w, &win_h);
+    if (page_w != win_w || page_h != win_h) glfwSetWindowSize(app.window, page_w, page_h);
+#endif
+    const double now = glfwGetTime();
+    app.replay.advance(now - app.last);
+    app.last = now;
+
+    ImGui_ImplOpenGL3_NewFrame();
+    ImGui_ImplGlfw_NewFrame();
+    ImGui::NewFrame();
+    gui::draw_controls(app.ui, app.replay);
+    gui::draw_timeline(app.ui, app.replay);
+    gui::draw_warp_lanes(app.ui, app.replay);
+    gui::draw_cache(app.ui, app.replay);
+    gui::draw_stats(app.ui, app.replay);
+    gui::draw_help(app.ui);
+    ImGui::Render();
+
+    int width = 0, height = 0;
+    glfwGetFramebufferSize(app.window, &width, &height);
+    app.gl.viewport(0, 0, width, height);
+    app.gl.clear_color(0.07f, 0.08f, 0.11f, 1.0f);
+    app.gl.clear(kColorBufferBit);
+    ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+
+    if (!app.screenshot.empty() && ++app.frames == 5) {
+        const bool ok = save_ppm(app.gl, width, height, app.screenshot);
+        std::fprintf(ok ? stdout : stderr, "%s %s\n", ok ? "saved" : "error: could not write",
+                     app.screenshot.c_str());
+        glfwSetWindowShouldClose(app.window, GLFW_TRUE);
+    }
+    glfwSwapBuffers(app.window);
+}
+
 void usage() {
     std::fprintf(stderr,
                  "usage: socsim-gui [--config <chip.json>] [--program <prog.elf>]\n"
@@ -73,10 +152,14 @@ void usage() {
 }  // namespace
 
 int main(int argc, char** argv) {
-    gui::UiState ui;
+    // static: the browser keeps calling frame() after main returns
+    static App app;
+    gui::UiState& ui        = app.ui;
+    gui::Replay& replay     = app.replay;
+    std::string& screenshot = app.screenshot;
     ui.programs             = find_programs();
     std::string config_path = SOCSIM_SOURCE_DIR "/configs/default.json";
-    std::string program, screenshot;
+    std::string program;
     long long start_cursor = -1;
     // the welcome popup opens at start-up, except for screenshots unless --intro asks for it
     bool intro = false;
@@ -104,7 +187,6 @@ int main(int argc, char** argv) {
         }
     }
 
-    gui::Replay replay;
     try {
         ui.config = socsim::load_config(config_path);
         // a --program on the command line is selected and run straight away
@@ -124,13 +206,21 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "error: glfwInit failed (is DISPLAY set?)\n");
         return 1;
     }
+#ifdef __EMSCRIPTEN__
+    // WebGL 2 = OpenGL ES 3.0
+    glfwWindowHint(GLFW_CLIENT_API, GLFW_OPENGL_ES_API);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
+#else
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+#endif
 #ifdef __APPLE__
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
 #endif
     GLFWwindow* window = glfwCreateWindow(1440, 900, "SoCSim replay", nullptr, nullptr);
+    app.window         = window;
     if (!window) {
         std::fprintf(stderr, "error: could not create an OpenGL 3.3 window\n");
         glfwTerminate();
@@ -139,12 +229,7 @@ int main(int argc, char** argv) {
     glfwMakeContextCurrent(window);
     glfwSwapInterval(1);
 
-    Gl gl;
-    load_gl(gl.viewport, "glViewport");
-    load_gl(gl.clear_color, "glClearColor");
-    load_gl(gl.clear, "glClear");
-    load_gl(gl.pixel_store, "glPixelStorei");
-    load_gl(gl.read_pixels, "glReadPixels");
+    load_all(app.gl);
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -159,43 +244,22 @@ int main(int argc, char** argv) {
     gui::apply_theme(scale);
     ui.show_help = screenshot.empty() || intro;
     ImGui_ImplGlfw_InitForOpenGL(window, true);
+#ifdef __EMSCRIPTEN__
+    // mouse wheel and resize events come from the page's canvas
+    ImGui_ImplGlfw_InstallEmscriptenCallbacks(window, "#canvas");
+    ImGui_ImplOpenGL3_Init("#version 300 es");
+    app.last = glfwGetTime();
+    // the browser calls frame() once per display refresh; main never returns from here
+    emscripten_set_main_loop_arg([](void* a) { frame(*static_cast<App*>(a)); }, &app, 0, true);
+    return 0;
+#else
     ImGui_ImplOpenGL3_Init("#version 330");
 
     // with --screenshot, a few frames are drawn so the layout settles, then one is saved
-    int frames  = 0;
-    double last = glfwGetTime();
-    while (!glfwWindowShouldClose(window)) {
-        glfwPollEvents();
-        const double now = glfwGetTime();
-        replay.advance(now - last);
-        last = now;
-
-        ImGui_ImplOpenGL3_NewFrame();
-        ImGui_ImplGlfw_NewFrame();
-        ImGui::NewFrame();
-        gui::draw_controls(ui, replay);
-        gui::draw_timeline(ui, replay);
-        gui::draw_warp_lanes(ui, replay);
-        gui::draw_cache(ui, replay);
-        gui::draw_stats(ui, replay);
-        gui::draw_help(ui);
-        ImGui::Render();
-
-        int width = 0, height = 0;
-        glfwGetFramebufferSize(window, &width, &height);
-        gl.viewport(0, 0, width, height);
-        gl.clear_color(0.07f, 0.08f, 0.11f, 1.0f);
-        gl.clear(kColorBufferBit);
-        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-
-        if (!screenshot.empty() && ++frames == 5) {
-            const bool ok = save_ppm(gl, width, height, screenshot);
-            std::fprintf(ok ? stdout : stderr, "%s %s\n", ok ? "saved" : "error: could not write",
-                         screenshot.c_str());
-            glfwSetWindowShouldClose(window, GLFW_TRUE);
-        }
-        glfwSwapBuffers(window);
-    }
+    app.last = glfwGetTime();
+    while (!glfwWindowShouldClose(window))
+        frame(app);
+#endif
 
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();

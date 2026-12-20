@@ -6,8 +6,20 @@ include(FetchContent)
 
 # ---------------------------------------------------------------- GLFW -----
 set(SOCSIM_GLFW_TARGET "")
-find_package(glfw3 CONFIG QUIET)
-if(TARGET glfw)
+if(EMSCRIPTEN)
+  # the browser build uses Emscripten's own GLFW on top of WebGL 2
+  add_library(socsim_glfw INTERFACE)
+  target_link_options(socsim_glfw INTERFACE -sUSE_GLFW=3 -sMAX_WEBGL_VERSION=2
+    -sMIN_WEBGL_VERSION=2)
+  set(SOCSIM_GLFW_TARGET socsim_glfw)
+  message(STATUS "GLFW: Emscripten port (WebGL 2)")
+else()
+  find_package(glfw3 CONFIG QUIET)
+endif()
+# desktop: package config, then pkg-config, then a header and library search
+if(EMSCRIPTEN)
+  # the port above is all the browser build needs
+elseif(TARGET glfw)
   set(SOCSIM_GLFW_TARGET glfw)
   message(STATUS "GLFW: package config")
 else()
@@ -20,7 +32,7 @@ else()
     endif()
   endif()
 endif()
-if(NOT SOCSIM_GLFW_TARGET)
+if(NOT SOCSIM_GLFW_TARGET AND NOT EMSCRIPTEN)
   find_path(GLFW_INCLUDE_DIR GLFW/glfw3.h)
   find_library(GLFW_LIBRARY NAMES glfw glfw3)
   if(GLFW_INCLUDE_DIR AND GLFW_LIBRARY)
@@ -88,7 +100,22 @@ add_executable(socsim-gui
   theme.cpp)
 target_include_directories(socsim-gui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(socsim-gui PRIVATE socsim_core socsim_imgui)
-# Roboto and Cousine ship with Dear ImGui; the window loads them from here
-target_compile_definitions(socsim-gui PRIVATE SOCSIM_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-  SOCSIM_FONT_DIR="${imgui_SOURCE_DIR}/misc/fonts")
+if(EMSCRIPTEN)
+  # the page carries its own small file system: programs, the default chip, and the fonts
+  target_compile_definitions(socsim-gui PRIVATE SOCSIM_SOURCE_DIR="" SOCSIM_FONT_DIR="/fonts")
+  target_link_options(socsim-gui PRIVATE
+    -sALLOW_MEMORY_GROWTH=1
+    -sSTACK_SIZE=1MB
+    # SHELL: keeps each repeated flag next to its value
+    "SHELL:--shell-file ${CMAKE_SOURCE_DIR}/web/shell.html"
+    "SHELL:--preload-file ${CMAKE_SOURCE_DIR}/programs/bin@/programs/bin"
+    "SHELL:--preload-file ${CMAKE_SOURCE_DIR}/configs@/configs"
+    "SHELL:--preload-file ${imgui_SOURCE_DIR}/misc/fonts@/fonts")
+  # socsim-gui.html is the page to open
+  set_target_properties(socsim-gui PROPERTIES SUFFIX ".html")
+else()
+  # Roboto and Cousine ship with Dear ImGui; the window loads them from here
+  target_compile_definitions(socsim-gui PRIVATE SOCSIM_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+    SOCSIM_FONT_DIR="${imgui_SOURCE_DIR}/misc/fonts")
+endif()
 socsim_warnings(socsim-gui)

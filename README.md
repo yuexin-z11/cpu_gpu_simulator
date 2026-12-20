@@ -1,7 +1,7 @@
 # SoCSim: A CPU–GPU System Simulator
 
 **Author:** Yuexin Zhang  
-**Status:** Under active development. The simulator, its replay window, and a CUDA comparison on real GPUs all work today; I am still adding to it (see [Under development](#under-development)).
+**Status:** Under active development. The simulator (with a simple or pipelined CPU), its replay window on the desktop and in the browser, and a CUDA comparison on real GPUs all work today; I am still adding to it (see [Under development](#under-development)).
 
 SoCSim simulates a small chip, cycle by cycle: a RISC-V CPU and a GPU that share caches and memory. The CPU prepares data and launches kernels on the GPU, one at a time or several through a command queue, and the GPU runs each in warps of lanes. SoCSim reports whether the program's answer was right, how many cycles it took, and where the time went. It is built to make GPU effects such as memory coalescing, branch divergence, and cache size easy to measure and to see.
 
@@ -15,7 +15,7 @@ SoCSim simulates a small chip, cycle by cycle: a RISC-V CPU and a GPU that share
 - **Runs real programs**: seven C workloads, compiled for RISC-V and included ready to run.
 - **Queues kernels**: the CPU can submit several kernels at once and keep working while the GPU runs them in order.
 - **Sweeps** many chip configurations in parallel on `std::thread` workers, with results that are identical at any thread count.
-- **Replays** a run in a window: the timeline, which warp lanes are active, and cache behaviour, cycle by cycle.
+- **Replays** a run in a window, on the desktop or in a web browser: the timeline, which warp lanes are active, and cache behaviour, cycle by cycle.
 - **Checks itself against real GPUs**: the same comparisons as CUDA kernels on an NVIDIA GPU.
 
 ## Requirements
@@ -28,6 +28,7 @@ SoCSim simulates a small chip, cycle by cycle: a RISC-V CPU and a GPU that share
 | Python 3 with matplotlib | the plots | Python 3.11 |
 | A display with OpenGL 3.3, and GLFW | the replay window | a Linux desktop or WSLg (software rendering is enough) |
 | NVIDIA GPU with CUDA 12 | the CUDA comparison | RTX 3080 Ti Laptop GPU (sm_86); H100 80GB (sm_90) |
+| Emscripten | only the browser version of the window | 7.0 |
 | RISC-V GCC (`riscv64-unknown-elf-gcc`) | only to rebuild the example programs | 14.2 |
 
 Any multi-core CPU will do; more cores make sweeps faster. nlohmann/json, Dear ImGui, and ImPlot are downloaded by CMake when they are not installed. The window and the CUDA comparison are optional build targets, so the simulator builds and runs without a display or a GPU.
@@ -60,6 +61,14 @@ cmake --build build -j
 ```
 
 A welcome page explains each panel and suggests comparisons to try; the **Help** button opens it again.
+
+**Replay window in the browser** (needs [Emscripten](https://emscripten.org/docs/getting_started/downloads.html)):
+
+```sh
+bash scripts/web.sh          # builds build-web/ and serves it on http://localhost:8000/socsim-gui.html
+```
+
+The same window compiled to WebAssembly: the simulator runs inside the page, with the example programs and fonts packed alongside it (about 1.4 MB), and it fills the browser window. It works in any browser with WebGL 2.
 
 **CUDA comparison** (needs an NVIDIA GPU):
 
@@ -127,20 +136,22 @@ Planned next, roughly in order:
 2. GPU shared memory, barriers, atomics, and more than one GPU core.
 3. Breakdowns of where cycles go, and hints that point at poor coalescing or divergence.
 4. `matmul` in the CUDA comparison, with Nsight Compute profiling.
-5. A web or WebAssembly version of the replay window.
+5. The browser version of the replay window hosted online, for example on GitHub Pages.
 
 ## Repository layout
 
 ```text
 ├── app/main.cpp           # the socsim command: run, sweep, bench
 ├── include/socsim/, src/  # the simulator, one class per component
-├── gui/                   # the replay window
+├── gui/                   # the replay window (desktop and browser)
+├── web/                   # the page around the browser build
 ├── cuda/                  # the CUDA comparison
 ├── programs/              # the seven workloads in C (src/) and compiled for RISC-V (bin/)
 ├── configs/, sweeps/      # the default and pipelined chips, and the sweep definitions
 ├── tests/                 # 76 checks
 ├── results/               # CSV files and plots
 ├── tools/                 # plotting and CPU comparison scripts
+├── scripts/web.sh         # builds and serves the browser version
 └── docs/                  # screenshots
 ```
 
