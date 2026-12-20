@@ -46,3 +46,24 @@ TEST(stats_csv_row_matches_header) {
     EXPECT_EQ(row[9], std::string("0.3333"));
     EXPECT_EQ(row[10], std::string("2"));
 }
+
+// the CPU columns: CPI always, branch accuracy only for the pipelined model
+TEST(stats_csv_cpu_pipeline_columns) {
+    RunResult r;
+    // 250 instructions in 500 cycles
+    r.cpu.instructions    = 250;
+    r.cpu.cycles          = 500;
+    r.cpu.branches        = 40;
+    r.cpu.mispredicts     = 10;
+    const std::size_t cpi = csv_header().size() - 2;
+    const std::size_t acc = csv_header().size() - 1;
+    EXPECT_EQ(csv_header()[cpi], std::string("cpu_cpi"));
+    EXPECT_EQ(csv_header()[acc], std::string("cpu_branch_accuracy"));
+
+    // simple model: no guesses, so the accuracy column is blank
+    EXPECT_EQ(csv_row(r, 16)[cpi], std::string("2.0000"));
+    EXPECT_EQ(csv_row(r, 16)[acc], std::string(""));
+    // pipelined: 30 of 40 guessed right
+    r.cpu.pipelined = true;
+    EXPECT_EQ(csv_row(r, 16)[acc], std::string("0.7500"));
+}

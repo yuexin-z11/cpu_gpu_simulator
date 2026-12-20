@@ -74,3 +74,31 @@ TEST(queue_overlap_trend) {
     EXPECT_EQ(queued.total_cycles, 35104u);
     EXPECT_EQ(blocking.total_cycles, 42059u);
 }
+
+// runs programs/bin/<name>.elf on configs/default.json with a pipelined CPU and predictor `p`
+static RunResult run_pipelined(const std::string& name, Predictor p) {
+    ChipConfig cfg    = load_config(SOCSIM_SOURCE_DIR "/configs/default.json");
+    cfg.cpu.model     = CpuModel::pipelined;
+    cfg.cpu.predictor = p;
+    Simulator sim(cfg);
+    sim.load_program(SOCSIM_SOURCE_DIR "/programs/bin/" + name + ".elf");
+    return sim.run();
+}
+
+// result 7: every program still passes on the pipelined CPU; with the 2-bit predictor it
+// beats the simple model, and on branchy better guessing means fewer cycles
+TEST(cpu_pipeline_trend) {
+    for (const char* name : {"vecadd", "vecadd_strided", "branchy", "branchy_aligned", "matmul",
+                             "pipeline", "pipeline_sync"}) {
+        const RunResult piped = run_pipelined(name, Predictor::two_bit);
+        EXPECT_EQ(piped.passed, true);
+        EXPECT(piped.total_cycles < run_program(name).total_cycles);
+    }
+    const RunResult none      = run_pipelined("branchy", Predictor::none);
+    const RunResult not_taken = run_pipelined("branchy", Predictor::not_taken);
+    const RunResult two_bit   = run_pipelined("branchy", Predictor::two_bit);
+    EXPECT(none.passed && not_taken.passed);
+    EXPECT(two_bit.total_cycles < not_taken.total_cycles);
+    EXPECT(not_taken.total_cycles < none.total_cycles);
+    EXPECT(two_bit.cpu.prediction_accuracy() > 0.9);
+}

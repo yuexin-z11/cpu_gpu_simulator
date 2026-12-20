@@ -55,6 +55,40 @@ void pick_u32(const char* label, std::uint32_t& value, const std::uint32_t* opti
     }
 }
 
+// one combo for the CPU timing model and, when pipelined, its branch predictor
+void pick_cpu(socsim::CpuConfig& cpu) {
+    using socsim::CpuModel;
+    using socsim::Predictor;
+    struct Choice {
+        const char* name;
+        CpuModel model;
+        Predictor predictor;
+    };
+    static const Choice kChoices[] = {
+        {"simple", CpuModel::simple, Predictor::two_bit},
+        {"pipelined, no prediction", CpuModel::pipelined, Predictor::none},
+        {"pipelined, not taken", CpuModel::pipelined, Predictor::not_taken},
+        {"pipelined, 2-bit", CpuModel::pipelined, Predictor::two_bit},
+    };
+    // the simple model ignores the predictor, so it matches on the model alone
+    const auto is = [&](const Choice& c) {
+        return c.model == cpu.model
+               && (c.model == CpuModel::simple || c.predictor == cpu.predictor);
+    };
+    const char* preview = kChoices[0].name;
+    for (const Choice& c : kChoices)
+        if (is(c)) preview = c.name;
+    if (ImGui::BeginCombo("CPU", preview)) {
+        for (const Choice& c : kChoices) {
+            if (ImGui::Selectable(c.name, is(c))) {
+                cpu.model     = c.model;
+                cpu.predictor = c.predictor;
+            }
+        }
+        ImGui::EndCombo();
+    }
+}
+
 // the phase at cycle `c`, with its colour; kernels are numbered when there are several
 std::string phase_at(const Phases& p, Cycle c, ImVec4& col) {
     if (p.kernels.empty() || c < p.launch) {
@@ -139,6 +173,7 @@ void draw_controls(UiState& ui, Replay& replay) {
     ImGui::SliderScalar("DRAM latency", ImGuiDataType_U32, &ui.config.dram.latency, &lat_min,
                         &lat_max, "%u cycles");
     pick_u32("DRAM bandwidth", ui.config.dram.bytes_per_cycle, kBandwidths, 5, "B/cycle");
+    pick_cpu(ui.config.cpu);
     ImGui::PopItemWidth();
 
     // Run takes most of the row; Help reopens the welcome popup
@@ -402,7 +437,8 @@ void draw_cache(const UiState& ui, const Replay& replay) {
 
 void draw_stats(const UiState& ui, const Replay& replay) {
     place(Panel::stats);
-    ImGui::Begin("Stats", nullptr, kPanelFlags);
+    // every row fits; only the bottom padding would add a scrollbar
+    ImGui::Begin("Stats", nullptr, kPanelFlags | ImGuiWindowFlags_NoScrollbar);
     if (!replay.loaded()) {
         waiting();
         ImGui::End();
@@ -436,8 +472,17 @@ void draw_stats(const UiState& ui, const Replay& replay) {
         const ImVec4 text = ImGui::GetStyle().Colors[ImGuiCol_Text];
         stat_row(mono, "total cycles", grouped(r.total_cycles), text);
         stat_row(mono, "GPU cycles", grouped(r.gpu.cycles), color::kKernel);
-        stat_row(mono, "GPU kernels", grouped(r.gpu.kernels), text);
+        // only worth a row when the command queue ran several
+        if (r.gpu.kernels > 1) stat_row(mono, "GPU kernels", grouped(r.gpu.kernels), text);
         stat_row(mono, "CPU instructions", grouped(r.cpu.instructions), text);
+        char cpi_text[16];
+        std::snprintf(cpi_text, sizeof(cpi_text), "%.2f", r.cpu.cpi());
+        stat_row(mono, "CPU CPI", cpi_text, text);
+        // only the pipelined CPU guesses branches
+        if (r.cpu.pipelined) {
+            const double acc = 100.0 * r.cpu.prediction_accuracy();
+            stat_row(mono, "branch accuracy", pct(acc), color::for_rate(acc));
+        }
         stat_row(mono, "warp instructions", grouped(r.gpu.warp_instructions), text);
         // 100% = every lane of every issue did work
         stat_row(mono, "divergence efficiency", pct(div), color::for_rate(div));
@@ -519,6 +564,9 @@ void draw_help(UiState& ui) {
     item(color::kGood, "5.",
          "Run pipeline.elf: the CPU queues three kernels at once, and the timeline "
          "shows them run back to back; Kernel steps from one to the next.");
+    item(color::kGood, "6.",
+         "Set CPU to pipelined and rerun branchy.elf with each predictor: no prediction "
+         "is slower than the simple CPU, and the 2-bit predictor is the fastest.");
 
     ImGui::SeparatorText("Controls");
     para(

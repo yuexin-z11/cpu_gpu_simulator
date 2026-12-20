@@ -11,7 +11,7 @@ SoCSim simulates a small chip, cycle by cycle: a RISC-V CPU and a GPU that share
 
 ## What it does
 
-- **Simulates** an RV32IM CPU and a SIMT GPU that runs the same instruction set, with private L1 caches, a shared L2, and DRAM.
+- **Simulates** an RV32IM CPU and a SIMT GPU that runs the same instruction set, with private L1 caches, a shared L2, and DRAM. The CPU can be timed simply or as a 5-stage pipeline with hazards and branch prediction.
 - **Runs real programs**: seven C workloads, compiled for RISC-V and included ready to run.
 - **Queues kernels**: the CPU can submit several kernels at once and keep working while the GPU runs them in order.
 - **Sweeps** many chip configurations in parallel on `std::thread` workers, with results that are identical at any thread count.
@@ -37,14 +37,18 @@ Any multi-core CPU will do; more cores make sweeps faster. nlohmann/json, Dear I
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
-./build/socsim_tests                     # 67 checks
+./build/socsim_tests                     # 76 checks
 
-# one program on the default chip
+# one program on the default chip, then with the pipelined CPU
 ./build/socsim run --config configs/default.json --program programs/bin/branchy.elf
+./build/socsim run --config configs/pipelined.json --program programs/bin/branchy.elf
 
 # a sweep of L2 sizes, and a 64-configuration benchmark at 1-16 threads
 ./build/socsim sweep --sweep sweeps/matmul_l2.json --threads 8 --out results/matmul_l2.csv
 ./build/socsim bench --sweep sweeps/speedup.json --threads 1,2,4,8,16 --out results/speedup.csv
+
+# every program on the simple CPU and on the pipelined CPU with each predictor
+python3 tools/compare_cpu.py --out results/cpu_pipeline.csv
 ```
 
 **Replay window** (needs a display):
@@ -75,8 +79,23 @@ All results use `configs/default.json` (4 warps of 16 lanes). GPU cycles run fro
 | Divergence: `branchy` vs `branchy_aligned` | 50.6% vs 100% of lanes active; 7,268 vs 4,323 GPU cycles |
 | L2 size: `matmul`, 4 KB → 128 KB | L2 misses fall from 17,666 to 770 and level off once the 48 KB of data fits |
 | Command queue: `pipeline` vs `pipeline_sync` (3 kernels) | 35,104 vs 42,059 total cycles (about 17% fewer) for the same GPU work, because the CPU keeps working while queued kernels run |
+| CPU pipeline: simple vs pipelined with a 2-bit predictor | faster on all seven programs (1.1x on `branchy` to 2.2x on `vecadd`); with no prediction `branchy` is 20% slower than the simple CPU |
 | Parallel sweep: 64 configurations | 1.9x faster on 2 threads, 3.6x on 4, 7.0x on 16 |
 | Determinism | identical results at every thread count |
+
+Total cycles for each CPU (the GPU side is unchanged):
+
+| Program | Simple | Pipelined, no prediction | Not taken | 2-bit | 2-bit accuracy |
+| --- | --- | --- | --- | --- | --- |
+| `vecadd` | 33,399 | 21,651 | 19,601 | 15,512 | 99.8% |
+| `vecadd_strided` | 34,176 | 22,426 | 20,376 | 16,289 | 99.8% |
+| `branchy` | 69,742 | 83,720 | 77,570 | 62,226 | 92.7% |
+| `branchy_aligned` | 67,820 | 81,799 | 77,569 | 60,439 | 91.7% |
+| `matmul` | 245,026 | 199,101 | 190,903 | 174,410 | 99.7% |
+| `pipeline` | 35,104 | 25,063 | 23,011 | 18,923 | 99.6% |
+| `pipeline_sync` | 42,059 | 31,196 | 29,140 | 23,012 | 99.8% |
+
+Most of the gain comes from no longer waiting on every memory access: on `vecadd`, memory stall cycles fall from 19,384 to 1,280, because stores go into a store buffer and cache hits overlap with the next instruction. The branch-heavy `branchy` programs gain least, and without prediction they pay 2 cycles on every branch, which makes them slower than the simple CPU.
 
 The same two GPU comparisons on real hardware point the same way:
 
@@ -94,7 +113,7 @@ The raw numbers are in `results/`.
 
 ## How it works
 
-- **CPU:** in order, one instruction at a time, with a fixed cost per instruction class plus memory latency.
+- **CPU:** in order, with two timing models (`"model"` in the config). `simple` (the default) runs one instruction at a time, with a fixed cost per instruction class plus memory latency. `pipelined` is a 5-stage pipeline (fetch, decode, execute, memory, writeback) with forwarding: a load's result is usable one cycle late (load-use stall), MUL and DIV hold the execute stage, cache misses block the memory stage, and stores go into a store buffer. Branches resolve in execute, and a wrong guess costs 2 cycles. The predictor is `none`, `not_taken`, or `two_bit` (64 2-bit counters plus a tagged branch target buffer).
 - **GPU:** runs RV32IM, the same instruction set as the CPU, in SIMT style. Each lane has its own program counter; a warp issues the lowest one, so lanes that took a different branch wait their turn. A kernel reads its lane and warp IDs from read-only CSRs (`0xCC0`–`0xCC2`).
 - **Memory:** set-associative LRU caches that track tags only (all data lives in one flat memory), each moving one 64-byte line per cycle, and DRAM with a fixed latency and a bandwidth limit.
 - **Launch:** for one kernel, the CPU writes a launch packet and a doorbell, and waits on a completion fence that the GPU writes. For several, it fills slots in an 8-entry ring of launch packets and raises a tail counter; the GPU runs them in order and raises a done counter, so the CPU can submit and carry on (`enqueue_kernel` and `wait_queue` in `programs/src/common/socsim.h`).
@@ -105,11 +124,10 @@ The raw numbers are in `results/`.
 Planned next, roughly in order:
 
 1. Banked DRAM with request scheduling, and MSHRs so cache misses can overlap.
-2. A pipelined CPU with hazards and branch prediction.
-3. GPU shared memory, barriers, atomics, and more than one GPU core.
-4. Breakdowns of where cycles go, and hints that point at poor coalescing or divergence.
-5. `matmul` in the CUDA comparison, with Nsight Compute profiling.
-6. A web or WebAssembly version of the replay window.
+2. GPU shared memory, barriers, atomics, and more than one GPU core.
+3. Breakdowns of where cycles go, and hints that point at poor coalescing or divergence.
+4. `matmul` in the CUDA comparison, with Nsight Compute profiling.
+5. A web or WebAssembly version of the replay window.
 
 ## Repository layout
 
@@ -119,10 +137,10 @@ Planned next, roughly in order:
 ├── gui/                   # the replay window
 ├── cuda/                  # the CUDA comparison
 ├── programs/              # the seven workloads in C (src/) and compiled for RISC-V (bin/)
-├── configs/, sweeps/      # the default chip and the sweep definitions
-├── tests/                 # 67 checks
+├── configs/, sweeps/      # the default and pipelined chips, and the sweep definitions
+├── tests/                 # 76 checks
 ├── results/               # CSV files and plots
-├── tools/                 # plotting scripts
+├── tools/                 # plotting and CPU comparison scripts
 └── docs/                  # screenshots
 ```
 
