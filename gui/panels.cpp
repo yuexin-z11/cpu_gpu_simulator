@@ -13,6 +13,8 @@
 #include <imgui.h>
 #include <implot.h>
 
+#include "socsim/breakdown.hpp"
+
 namespace gui {
 
 namespace {
@@ -130,6 +132,101 @@ void stat_row(ImFont* mono, const char* label, const std::string& value, const I
     ImGui::TextColored(color::kMuted, "%s", label);
     ImGui::TableNextColumn();
     text_in(mono, col, value.c_str());
+}
+
+// one coloured piece of a breakdown bar
+struct Part {
+    const char* name;
+    std::uint64_t cycles;
+    ImVec4 col;
+};
+
+// a labelled bar split into `parts` (in proportion to their cycles), then a legend with
+// each part's cycles and share; parts with no cycles are left out
+void breakdown_bar(const char* label, const std::vector<Part>& parts) {
+    std::uint64_t total = 0;
+    for (const Part& p : parts)
+        total += p.cycles;
+    if (total == 0) return;
+
+    // the label in a fixed-width column, the bar beside it
+    const float label_w = ImGui::CalcTextSize("GPU").x + ImGui::GetStyle().ItemSpacing.x * 2;
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(label);
+    ImGui::SameLine(label_w);
+    ImDrawList* dl     = ImGui::GetWindowDrawList();
+    const ImVec2 o     = ImGui::GetCursorScreenPos();
+    const float width  = ImGui::GetContentRegionAvail().x;
+    const float height = ImGui::GetFrameHeight();
+    float x            = o.x;
+    for (const Part& p : parts) {
+        if (p.cycles == 0) continue;
+        const float w =
+            width * static_cast<float>(static_cast<double>(p.cycles) / static_cast<double>(total));
+        dl->AddRectFilled(ImVec2(x, o.y), ImVec2(x + w, o.y + height),
+                          ImGui::ColorConvertFloat4ToU32(p.col));
+        // the share inside the piece when it fits
+        char pct[16];
+        std::snprintf(pct, sizeof(pct), "%.0f%%", 100.0 * static_cast<double>(p.cycles) / total);
+        const ImVec2 t = ImGui::CalcTextSize(pct);
+        if (w > t.x + 8)
+            dl->AddText(ImVec2(x + (w - t.x) / 2, o.y + (height - t.y) / 2),
+                        IM_COL32(255, 255, 255, 235), pct);
+        x += w;
+    }
+    ImGui::Dummy(ImVec2(width, height));
+
+    // legend under the bar, lined up with it: swatch, name, cycles
+    ImGui::SetCursorPosX(label_w);
+    for (const Part& p : parts) {
+        if (p.cycles == 0) continue;
+        ImGui::ColorButton(p.name, p.col, ImGuiColorEditFlags_NoTooltip,
+                           ImVec2(ImGui::GetTextLineHeight(), ImGui::GetTextLineHeight()));
+        ImGui::SameLine();
+        ImGui::Text("%s", p.name);
+        ImGui::SameLine();
+        ImGui::TextColored(color::kMuted, "%s", grouped(p.cycles).c_str());
+        ImGui::SameLine(0, 24);
+    }
+    ImGui::NewLine();
+    ImGui::Spacing();
+}
+
+// the Breakdown tab: where the whole run's cycles went, then the hints
+void draw_breakdown(const Replay& replay) {
+    const socsim::RunResult& r = replay.result();
+    const std::uint32_t lanes  = replay.config().gpu.warp_size;
+    const socsim::Breakdown b  = socsim::breakdown(r, lanes);
+    const ImVec4 kPurple(0.72f, 0.55f, 0.95f, 1.0f);
+    const ImVec4 kGrey(0.42f, 0.45f, 0.52f, 1.0f);
+
+    // hints first, so they show without scrolling
+    ImGui::SeparatorText("Hints");
+    const std::vector<socsim::Hint> list = socsim::hints(r, lanes);
+    if (list.empty()) {
+        ImGui::TextColored(color::kGood, "Nothing stood out in this run.");
+    }
+    for (const socsim::Hint& h : list) {
+        ImGui::Bullet();
+        ImGui::TextColored(color::kWarn, "%s", h.title.c_str());
+        ImGui::SameLine();
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextUnformatted(h.detail.c_str());
+        ImGui::PopTextWrapPos();
+    }
+
+    ImGui::SeparatorText("Where the whole run's cycles went");
+    breakdown_bar("Run", {{"CPU setup", b.cpu_setup, color::kSetup},
+                          {"GPU kernels", b.gpu_kernels, color::kKernel},
+                          {"CPU between kernels", b.cpu_between, kGrey},
+                          {"CPU check", b.cpu_check, color::kCheck}});
+    breakdown_bar("CPU", {{"working", b.cpu_working, color::kAccent},
+                          {"waiting for GPU", b.cpu_waiting_gpu, kGrey},
+                          {"memory stalls", b.cpu_memory_stalls, color::kWarn},
+                          {"data stalls", b.cpu_data_stalls, color::kBad},
+                          {"branch stalls", b.cpu_branch_stalls, kPurple}});
+    breakdown_bar("GPU", {{"issuing", b.gpu_issuing, color::kKernel},
+                          {"all warps waiting", b.gpu_waiting, color::kWarn}});
 }
 
 // shown in a panel before any run is loaded
@@ -375,15 +472,9 @@ void draw_warp_lanes(const UiState& ui, const Replay& replay) {
     ImGui::End();
 }
 
-void draw_cache(const UiState& ui, const Replay& replay) {
-    place(Panel::cache);
-    ImGui::Begin("Cache", nullptr, kPanelFlags);
-    if (!replay.loaded()) {
-        waiting();
-        ImGui::End();
-        return;
-    }
-
+namespace {
+// the Cache tab: hit and miss counts up to the cursor, and hit rate over the run
+void draw_cache_tab(const UiState& ui, const Replay& replay) {
     // hits and misses from the start of the run up to the cursor
     ImGui::TextColored(color::kMuted, "Lookups from cycle 0 up to the cursor");
     if (ImGui::BeginTable(
@@ -431,6 +522,29 @@ void draw_cache(const UiState& ui, const Replay& replay) {
         ImPlot::SetNextLineStyle(ImVec4(1, 1, 1, 0.85f), 2.0f);
         ImPlot::PlotInfLines("cursor", &cursor, 1);
         ImPlot::EndPlot();
+    }
+}
+}  // namespace
+
+void draw_cache(const UiState& ui, const Replay& replay) {
+    place(Panel::cache);
+    ImGui::Begin("Analysis", nullptr, kPanelFlags);
+    if (!replay.loaded()) {
+        waiting();
+        ImGui::End();
+        return;
+    }
+    // Cache first, so it is what shows until the Breakdown tab is picked
+    if (ImGui::BeginTabBar("analysis")) {
+        if (ImGui::BeginTabItem("Cache")) {
+            draw_cache_tab(ui, replay);
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Breakdown")) {
+            draw_breakdown(replay);
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
     }
     ImGui::End();
 }
@@ -545,7 +659,9 @@ void draw_help(UiState& ui) {
     item(color::kKernel, "Warp lanes",
          "for each warp, which lanes ran its latest instruction; a half-filled row is "
          "divergence.");
-    item(color::kWarn, "Cache", "hits and misses up to the cursor, and hit rate over the run.");
+    item(color::kWarn, "Analysis",
+         "Cache: hits and misses up to the cursor, and hit rate over the run; Breakdown: where "
+         "the cycles went, with hints about the likely cause.");
     item(color::kMuted, "Stats", "totals for the whole run, coloured green, amber, or red.");
 
     ImGui::SeparatorText("Try this");

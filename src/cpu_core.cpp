@@ -84,6 +84,22 @@ void CpuCore::reset(Addr entry, Addr stack_top) {
     fetch_ready_     = 0;
     reg_ready_.fill(0);
     predictor_.reset();
+    prev_start_     = 0;
+    prev_wait_      = false;
+    prev_wait_load_ = false;
+}
+
+bool CpuCore::note_wait(const DecodedInst& inst, const ExecResult& r, Cycle start) {
+    // a wait loop: loads of the fence or a queue counter, and the branch that follows them
+    const bool wait_load = r.mem && !r.mem->is_write
+                           && (r.mem->addr == mmio::kFence || r.mem->addr == mmio::kQueueDone
+                               || r.mem->addr == mmio::kQueueTail);
+    const bool wait      = wait_load || (prev_wait_load_ && is_conditional(inst.op));
+    if (prev_wait_) stats_.fence_poll_cycles += start - prev_start_;
+    prev_start_     = start;
+    prev_wait_      = wait;
+    prev_wait_load_ = wait_load;
+    return wait;
 }
 
 Cycle CpuCore::cost(const DecodedInst& inst) const {
@@ -124,6 +140,9 @@ bool CpuCore::step_simple(Cycle now) {
     auto no_csrs       = [](std::uint16_t) -> std::optional<Word> { return std::nullopt; };
     const ExecResult r = execute(inst, regs_, mem_.data(), no_csrs);
 
+    // time in a wait loop is counted as waiting, not as stalls
+    const bool waiting = note_wait(inst, r, now);
+
     // time for this instruction: issue cost plus any memory latency
     Cycle t = cost(inst);
     if (r.mem) {
@@ -132,7 +151,7 @@ bool CpuCore::step_simple(Cycle now) {
         req.source      = Requester::cpu;
         const Cycle lat = mem_.access(now, req);
         t += lat;
-        stats_.mem_stall_cycles += lat;
+        if (!waiting) stats_.mem_stall_cycles += lat;
         // a store to the doorbell starts the GPU
         if (req.is_write && req.addr == mmio::kDoorbell) doorbell_ = true;
     }
@@ -178,6 +197,8 @@ bool CpuCore::step_pipelined(Cycle now) {
 
     auto no_csrs       = [](std::uint16_t) -> std::optional<Word> { return std::nullopt; };
     const ExecResult r = execute(inst, regs_, mem_.data(), no_csrs);
+    // time in a wait loop is counted as waiting, not as stalls
+    const bool waiting = note_wait(inst, r, ex);
 
     // MEM stage time: a load waits for its data; a store goes to a store buffer
     Cycle mem_cycles = 1;
@@ -191,12 +212,14 @@ bool CpuCore::step_pipelined(Cycle now) {
             mem_cycles = lat;
             load_ready = mem_start + lat;
             // cycles beyond a 1-cycle hit hold up the pipeline
-            stats_.mem_stall_cycles += lat - 1;
+            if (!waiting) stats_.mem_stall_cycles += lat - 1;
         }
     }
     // structural waits for a busy MEM stage count as memory stalls too
-    stats_.mem_stall_cycles += mem_start - (ex + ex_cycles);
-    stats_.data_stall_cycles += ex - in_order;
+    if (!waiting) {
+        stats_.mem_stall_cycles += mem_start - (ex + ex_cycles);
+        stats_.data_stall_cycles += ex - in_order;
+    }
 
     // result available for forwarding: loads at the end of MEM, the rest at the end of EX
     if (writes_rd(inst.op) && inst.rd != 0)
@@ -209,7 +232,7 @@ bool CpuCore::step_pipelined(Cycle now) {
         if (!guess || *guess != r.next_pc) {
             ++stats_.mispredicts;
             fetch_ready_ = ex + ex_cycles + cfg_.mispredict_penalty;
-            stats_.branch_stall_cycles += cfg_.mispredict_penalty;
+            if (!waiting) stats_.branch_stall_cycles += cfg_.mispredict_penalty;
         }
         predictor_.update(regs_.pc, inst.op, r.next_pc);
     }
