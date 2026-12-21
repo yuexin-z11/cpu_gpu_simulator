@@ -61,7 +61,8 @@ void GpuCore::start(const LaunchPacket& pkt, bool from_queue, Cycle now) {
     rr_next_      = 0;
     launch_cycle_ = now;
     from_queue_   = from_queue;
-    busy_         = true;
+    if (stats_.kernels == 0 && kernel_index_ == 0) stats_.first_launch = now;
+    busy_ = true;
     log_.record(now, EventKind::kernel_start, kernel_index_, pkt.num_warps);
     // a kernel with no warps is done at once
     if (warps_.empty()) finish(now);
@@ -78,7 +79,8 @@ void GpuCore::finish(Cycle now) {
     // launch to completion, added up over kernels
     stats_.cycles += now - launch_cycle_;
     ++stats_.kernels;
-    busy_ = false;
+    stats_.last_done = now;
+    busy_            = false;
     log_.record(now, EventKind::kernel_done, kernel_index_, 0);
     ++kernel_index_;
 }

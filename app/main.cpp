@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "socsim/breakdown.hpp"
 #include "socsim/config.hpp"
 #include "socsim/simulator.hpp"
 #include "socsim/sweep_runner.hpp"
@@ -60,7 +61,8 @@ int cmd_run(const std::map<std::string, std::string>& flags) {
     socsim::Simulator sim(cfg);
     sim.load_program(require(flags, "program"));
     const socsim::RunResult r = sim.run();
-    std::cout << socsim::format_summary(r, cfg.gpu.warp_size);
+    std::cout << socsim::format_summary(r, cfg.gpu.warp_size)
+              << socsim::format_breakdown(r, cfg.gpu.warp_size);
     return r.passed ? 0 : 1;
 }
 

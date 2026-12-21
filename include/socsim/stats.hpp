@@ -11,9 +11,11 @@
 namespace socsim {
 
 struct CpuStats {
-    std::uint64_t instructions      = 0;
-    std::uint64_t cycles            = 0;
-    std::uint64_t mem_stall_cycles  = 0;
+    std::uint64_t instructions = 0;
+    std::uint64_t cycles       = 0;
+    // memory stalls outside the wait loops below
+    std::uint64_t mem_stall_cycles = 0;
+    // cycles spent in a loop polling the fence or the queue counters, waiting for the GPU
     std::uint64_t fence_poll_cycles = 0;
     // the rest is filled in by the pipelined model only
     bool pipelined = false;
@@ -21,9 +23,10 @@ struct CpuStats {
     std::uint64_t branches = 0;
     // of those, how many had the next pc guessed wrong (every one with predictor none)
     std::uint64_t mispredicts = 0;
-    // cycles an instruction waited for an operand (load-use, mul, div results)
+    // cycles an instruction waited for an operand (load-use, mul, div results),
+    // outside the wait loops
     std::uint64_t data_stall_cycles = 0;
-    // cycles lost refilling the pipeline after a wrong guess
+    // cycles lost refilling the pipeline after a wrong guess, outside the wait loops
     std::uint64_t branch_stall_cycles = 0;
 
     // cycles per instruction, from the first fetch to the last instruction's end
@@ -44,6 +47,9 @@ struct GpuStats {
     std::uint64_t cycles = 0;
     // kernels run to completion
     std::uint64_t kernels = 0;
+    // cycle of the first kernel launch and of the last kernel's completion
+    std::uint64_t first_launch = 0;
+    std::uint64_t last_done    = 0;
 
     // active lanes / warp size, averaged over issued instructions
     double divergence_efficiency(std::uint32_t warp_size) const;

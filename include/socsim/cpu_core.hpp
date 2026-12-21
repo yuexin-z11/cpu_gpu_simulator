@@ -39,6 +39,9 @@ private:
     void handle_ecall();
     bool step_simple(Cycle now);
     bool step_pipelined(Cycle now);
+    // whether the instruction just run is part of a loop waiting for the GPU, and charges
+    // the time since the previous instruction started to fence_poll_cycles when that one was
+    bool note_wait(const DecodedInst& inst, const ExecResult& r, Cycle start);
 
     CpuConfig cfg_;
     MemorySystem& mem_;
@@ -60,6 +63,12 @@ private:
     // cycle each register's newest value can be forwarded into EX
     std::array<Cycle, 32> reg_ready_{};
     BranchPredictor predictor_;
+
+    // wait-loop tracking: when the previous instruction started, whether it was in a
+    // wait loop, and whether it was a load of the fence or a queue counter
+    Cycle prev_start_    = 0;
+    bool prev_wait_      = false;
+    bool prev_wait_load_ = false;
 };
 
 }  // namespace socsim

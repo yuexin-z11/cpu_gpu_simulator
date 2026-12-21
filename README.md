@@ -15,6 +15,7 @@ SoCSim simulates a small chip, cycle by cycle: a RISC-V CPU and a GPU that share
 - **Runs real programs**: seven C workloads, compiled for RISC-V and included ready to run.
 - **Queues kernels**: the CPU can submit several kernels at once and keep working while the GPU runs them in order.
 - **Sweeps** many chip configurations in parallel on `std::thread` workers, with results that are identical at any thread count.
+- **Explains** each run: where the cycles went (CPU setup, kernels, waiting, stalls) and hints that name the likely cause, such as poor coalescing or divergence.
 - **Replays** a run in a window, on the desktop or in a web browser: the timeline, which warp lanes are active, and cache behaviour, cycle by cycle.
 - **Checks itself against real GPUs**: the same comparisons as CUDA kernels on an NVIDIA GPU.
 
@@ -38,9 +39,10 @@ Any multi-core CPU will do; more cores make sweeps faster. nlohmann/json, Dear I
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
-./build/socsim_tests                     # 76 checks
+./build/socsim_tests                     # 81 checks
 
-# one program on the default chip, then with the pipelined CPU
+# one program on the default chip, then with the pipelined CPU (each ends with a cycle
+# breakdown and hints)
 ./build/socsim run --config configs/default.json --program programs/bin/branchy.elf
 ./build/socsim run --config configs/pipelined.json --program programs/bin/branchy.elf
 
@@ -104,7 +106,22 @@ Total cycles for each CPU (the GPU side is unchanged):
 | `pipeline` | 35,104 | 25,063 | 23,011 | 18,923 | 99.6% |
 | `pipeline_sync` | 42,059 | 31,196 | 29,140 | 23,012 | 99.8% |
 
-Most of the gain comes from no longer waiting on every memory access: on `vecadd`, memory stall cycles fall from 19,384 to 1,280, because stores go into a store buffer and cache hits overlap with the next instruction. The branch-heavy `branchy` programs gain least, and without prediction they pay 2 cycles on every branch, which makes them slower than the simple CPU.
+Most of the gain comes from no longer waiting on every memory access: on `vecadd`, memory stall cycles fall from 18,542 to 1,280, because stores go into a store buffer and cache hits overlap with the next instruction. The branch-heavy `branchy` programs gain least, and without prediction they pay 2 cycles on every branch, which makes them slower than the simple CPU.
+
+**Cycle breakdown and hints.** `socsim run` ends with where the cycles went and what stood out; the window shows the same in its **Breakdown** tab. For `vecadd_strided`:
+
+```text
+breakdown:
+ run:  cpu setup 24079 (70%)  gpu kernels 3299 (10%)  cpu check 6798 (20%)
+ cpu:  working 12332 (36%)  waiting for gpu 3303 (10%)  memory stalls 18542 (54%)
+ gpu:  issuing 660 (20%)  all warps waiting 2639 (80%)  idle lane slots 0
+hints:
+  - poor coalescing: each warp memory instruction touched 14.58 cache lines (1.00 is ideal); ...
+  - GPU waits on memory: no warp could issue in 80% of kernel cycles (GPU L1 hit rate 7%, L2 94%); ...
+  - CPU memory stalls: the CPU stalled on memory for 54% of its cycles (CPU L1 hit rate 94%); ...
+```
+
+Each hint fires on the program built to show its problem and not on its fixed twin: poor coalescing on `vecadd_strided`, divergence on `branchy` (none on `branchy_aligned`), and an idle CPU on `matmul`, whose CPU spends 51% of its cycles waiting for the GPU. The breakdown also shows what the command queue buys: `pipeline`'s CPU waits 17 cycles for the GPU, against 7,014 for `pipeline_sync`.
 
 The same two GPU comparisons on real hardware point the same way:
 
@@ -134,9 +151,8 @@ Planned next, roughly in order:
 
 1. Banked DRAM with request scheduling, and MSHRs so cache misses can overlap.
 2. GPU shared memory, barriers, atomics, and more than one GPU core.
-3. Breakdowns of where cycles go, and hints that point at poor coalescing or divergence.
-4. `matmul` in the CUDA comparison, with Nsight Compute profiling.
-5. The browser version of the replay window hosted online, for example on GitHub Pages.
+3. `matmul` in the CUDA comparison, with Nsight Compute profiling.
+4. The browser version of the replay window hosted online, for example on GitHub Pages.
 
 ## Repository layout
 
@@ -148,7 +164,7 @@ Planned next, roughly in order:
 ├── cuda/                  # the CUDA comparison
 ├── programs/              # the seven workloads in C (src/) and compiled for RISC-V (bin/)
 ├── configs/, sweeps/      # the default and pipelined chips, and the sweep definitions
-├── tests/                 # 76 checks
+├── tests/                 # 81 checks
 ├── results/               # CSV files and plots
 ├── tools/                 # plotting and CPU comparison scripts
 ├── scripts/web.sh         # builds and serves the browser version
