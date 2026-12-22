@@ -1,7 +1,7 @@
 # SoCSim: A CPU–GPU System Simulator
 
 **Author:** Yuexin Zhang  
-**Status:** Under active development. The simulator (with a simple or pipelined CPU), its replay window on the desktop and in the browser, and a CUDA comparison on real GPUs all work today; I am still adding to it (see [Under development](#under-development)).
+**Status:** Complete. The simulator (with a simple or pipelined CPU), its replay window on the desktop and in the browser, and a CUDA comparison on real GPUs all work; ideas for extending it are under [Future work](#future-work).
 
 SoCSim simulates a small chip, cycle by cycle: a RISC-V CPU and a GPU that share caches and memory. The CPU prepares data and launches kernels on the GPU, one at a time or several through a command queue, and the GPU runs each in warps of lanes. SoCSim reports whether the program's answer was right, how many cycles it took, and where the time went. It is built to make GPU effects such as memory coalescing, branch divergence, and cache size easy to measure and to see.
 
@@ -145,9 +145,9 @@ The raw numbers are in `results/`.
 - **Launch:** for one kernel, the CPU writes a launch packet and a doorbell, and waits on a completion fence that the GPU writes. For several, it fills slots in an 8-entry ring of launch packets and raises a tail counter; the GPU runs them in order and raises a done counter, so the CPU can submit and carry on (`enqueue_kernel` and `wait_queue` in `programs/src/common/socsim.h`).
 - **Sweeps:** each `std::thread` worker claims the next configuration from an atomic counter, runs its own simulator, and writes only that configuration's result.
 
-## Under development
+## Future work
 
-Planned next, roughly in order:
+Possible extensions:
 
 1. Banked DRAM with request scheduling, and MSHRs so cache misses can overlap.
 2. GPU shared memory, barriers, atomics, and more than one GPU core.
